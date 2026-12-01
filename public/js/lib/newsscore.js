@@ -11,23 +11,27 @@
 
 // Risk events: the guard skips stocks with any of these in the last 2 days.
 export const FLAGS = [
-  { bit: 1, key: 'legal', label: 'lawsuit / investigation', re: /\b(lawsuits?|sued|sues|class action|investigat\w*|probe[sd]?|subpoena\w*|sec charges?|doj|indict\w*|antitrust|fraud|whistleblower)\b/i },
+  { bit: 1, key: 'legal', label: 'lawsuit / investigation', re: /\b(sec|doj|ftc|fda|justice department|federal|regulators?|antitrust|criminal|attorneys? general)\b.{0,40}\b(investigat\w*|probe[sd]?|charges?|sues|sued|lawsuit|subpoena\w*|fines?d?)\b|\b(investigation|probe)\b.{0,12}\b(into|of)\b|\b(sued|sues|lawsuit|subpoena\w*|indict\w*|fraud charges?|whistleblower)\b/i },
   { bit: 2, key: 'downgrade', label: 'analyst downgrade', re: /\b(downgrade[sd]?|cuts? (?:to )?(?:sell|underperform|neutral|hold)|price target cut|lowers? price target)\b/i },
   { bit: 4, key: 'guidance', label: 'guidance cut / warning', re: /\b(cuts? (?:its |full-year |annual )?(?:guidance|outlook|forecast)|lowers? (?:guidance|outlook|forecast)|profit warning|warns|weak (?:guidance|outlook|forecast))\b/i },
-  { bit: 8, key: 'offering', label: 'stock offering (dilution)', re: /\b(stock offering|share offering|secondary offering|public offering|prices? offering|dilut\w*|convertible notes?)\b/i },
-  { bit: 16, key: 'distress', label: 'bankruptcy / default', re: /\b(bankrupt\w*|chapter 11|insolven\w*|defaults? on|going concern|delist\w*)\b/i },
+  { bit: 8, key: 'offering', label: 'stock offering (dilution)', re: /\b((?:stock|share|equity) (?:offering|sale)|(?:secondary|public|follow-on|at-the-market) offering|prices? (?:\$?[\d.]+ ?(?:million|billion) )?(?:share |stock )?offering|(?:shareholder|stock|share) dilution|dilution (?:concerns?|risks?|fears?)|convertible (?:notes?|bonds?) offering)\b/i },
+  { bit: 16, key: 'distress', label: 'bankruptcy / default', re: /\b(files? for (?:chapter 11|bankruptcy)|bankruptcy (?:filing|protection)|chapter 11|insolven\w*|defaults? on|going[- ]concern|delist\w*)\b/i },
   { bit: 32, key: 'recall', label: 'recall / halt', re: /\b(recalls?|recalled|trading halt\w*|halts? (?:production|shipments|sales)|grounded|outage)\b/i },
   { bit: 64, key: 'exec', label: 'executive exit', re: /\b(ceo|cfo|chief executive|chief financial)\b.{0,40}\b(resign\w*|steps? down|ousted|fired|depart\w*|exit\w*)\b/i },
   { bit: 128, key: 'miss', label: 'earnings miss', re: /\b(miss(?:es|ed)? (?:estimates|expectations|forecasts)|falls? short of|earnings miss|revenue miss)\b/i },
   { bit: 4096, key: 'short', label: 'short-seller report', re: /\b(short[- ]seller|short report)\b/i },
 ];
 export const GOOD = [
-  { bit: 256, key: 'upgrade', label: 'analyst upgrade', re: /\b(upgrade[sd]?|raises? price target|price target (?:raised|hike))\b/i },
+  { bit: 256, key: 'upgrade', label: 'analyst upgrade', re: /\b(upgraded|upgrades? .{0,40}\bto (?:buy|outperform|overweight|strong buy|positive)|(?:analyst|rating) upgrade|raises? price target|price target (?:raised|hike[sd]?))\b/i },
   { bit: 512, key: 'beat', label: 'beat / raised guidance', re: /\b(beats? (?:estimates|expectations|forecasts)|tops? (?:estimates|expectations)|raises? (?:its |full-year )?(?:guidance|outlook|forecast)|record (?:revenue|profit|sales))\b/i },
   { bit: 1024, key: 'buyback', label: 'buyback / dividend increase', re: /\b(buyback|repurchase|dividend (?:hike|increase|raise)|raises? (?:its )?dividend)\b/i },
   { bit: 2048, key: 'approval', label: 'approval / big contract', re: /\b(fda (?:approv\w*|clear\w*)|approv(?:al|ed) by|wins? (?:\$?[\d.]+ ?(?:billion|million) )?contract|awarded)\b/i },
 ];
 export const RISK_BITS = FLAGS.reduce((a, f) => a | f.bit, 0);
+
+// Law-firm "shareholder alert" ads appear after almost any price drop. They're advertising, not
+// news, so they're ignored completely.
+export const isLawFirmAd = (title) => /\b(class action lead plaintiff|lead plaintiff deadline|investor alert|shareholder alert|shareholders? (?:who|that) (?:lost|purchased)|announces (?:an )?investigation|investigation on behalf|reminds investors|law offices?|rosen law|pomerantz|bronstein|levi ?& ?korsinsky|kessler topaz|faruqi|glancy|gross law|schall law|robbins geller|kirby mcinerney|bragar eagel|portnoy law|block & leviton|bernstein liebhard|hagens berman|johnson fistel|frank r\.? cruz|holzer & holzer)\b/i.test(title);
 
 const POS = ['beat', 'beats', 'tops', 'surge', 'surges', 'surged', 'soar', 'soars', 'soared', 'jump', 'jumps', 'jumped', 'rally', 'rallies', 'rallied', 'gain', 'gains', 'climb', 'climbs', 'record', 'upgrade', 'upgraded', 'outperform', 'bullish', 'strong', 'stronger', 'growth', 'profit', 'buyback', 'approval', 'approved', 'wins', 'win', 'partnership', 'expands', 'raises', 'boost', 'boosts', 'rebound', 'rebounds', 'optimism', 'upbeat', 'higher', 'best', 'outperforms', 'upside', 'boom', 'soaring', 'skyrockets', 'rockets', 'rocketed', 'raised', 'upgrades', 'tops', 'accelerates'];
 const NEG = ['miss', 'misses', 'missed', 'plunge', 'plunges', 'plunged', 'tumble', 'tumbles', 'tumbled', 'sink', 'sinks', 'sank', 'slump', 'slumps', 'drop', 'drops', 'dropped', 'fall', 'falls', 'fell', 'crash', 'crashes', 'downgrade', 'downgraded', 'cut', 'cuts', 'lawsuit', 'probe', 'investigation', 'fraud', 'recall', 'bankruptcy', 'layoffs', 'delay', 'delays', 'halt', 'halted', 'weak', 'weaker', 'warns', 'warning', 'loss', 'losses', 'bearish', 'selloff', 'sell-off', 'slides', 'slid', 'lower', 'worst', 'concern', 'concerns', 'fears', 'risk', 'risks', 'decline', 'declines', 'declined', 'underperform', 'struggles', 'pressure', 'slips', 'slip', 'slipped', 'dumps', 'dumped', 'overhang', 'tanks', 'tanked', 'skids', 'retreats', 'downbeat', 'disappoints', 'disappointing', 'headwinds', 'slashes', 'slashed', 'plummets', 'plummeted'];
@@ -56,8 +60,29 @@ export function scoreHeadline(title) {
  * Sums up a stock's recent headlines ([{ title, t (ms), source }], newest first).
  * Returns { n, score, risk, good, flags: [labels], top: [headlines] } for the last `hours`.
  */
-export function summarizeNews(items, { now = Date.now(), hours = 48, model = null } = {}) {
-  const recent = items.filter((x) => x.t <= now && now - x.t <= hours * 3600e3);
+export function summarizeNews(items, { now = Date.now(), hours = 48, model = null, names = null } = {}) {
+  const recent = items.filter((x) => x.t <= now && now - x.t <= hours * 3600e3 && !isLawFirmAd(x.title));
+  // Risk flags only count when the headline is about the company: it must be named (case-sensitive,
+  // so "UPS" doesn't match "limit-ups"), and not just as the analyst ("Bank of America downgrades X",
+  // "…price target cut by Wells Fargo").
+  const esc = (n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // Longest names first, so "Morgan Stanley" is judged before "Morgan". Short tickers ("F", "C", "MS")
+  // only count in ticker form: "(F)", "NYSE:F", "$F".
+  const named = names?.length ? [...names].sort((a, b) => b.length - a.length).map((n) => (n.length <= 2 && /^[A-Z]+$/.test(n)
+    ? new RegExp(`(\\(|[:$])${esc(n)}(?![A-Za-z0-9-])`)
+    : new RegExp(`(^|[^A-Za-z0-9.$€£-])${esc(n)}(?![A-Za-z0-9-])`))) : null;
+  const about = (title) => {
+    if (!named) return true;
+    for (const re of named) {
+      const m = title.match(re);
+      if (!m) continue;
+      const before = title.slice(0, m.index + m[1].length), after = title.slice(m.index + m[0].length);
+      const analyst = /\b(by|from|at)\s*$/i.test(before)
+        || /^\s*(?:securities\s+|capital\s+|research\s+|analysts?\s+|strategists?\s+|economists?\s+)?(downgrades?|upgrades?|cuts|lowers|raises|maintains|reiterates|initiates|keeps|trims|warns|says|sees|expects|predicts|rates|names|forecasts)\b/i.test(after);
+      return !analyst; // judged on the most specific (longest) name found
+    }
+    return false;
+  };
   let wsum = 0, ssum = 0, risk = 0, good = 0;
   const scored = recent.map((x) => {
     const h = scoreHeadline(x.title);
@@ -65,8 +90,9 @@ export function summarizeNews(items, { now = Date.now(), hours = 48, model = nul
     const score = m == null ? h.score : Math.round(((h.score + (m - 0.5) * 2) / 2) * 100) / 100;
     const w = 1 / (1 + (now - x.t) / (12 * 3600e3)); // newer headlines count more
     wsum += w; ssum += w * score;
-    risk |= h.risk; good |= h.good;
-    return { ...x, score, risk: h.risk };
+    const isAbout = about(x.title);
+    if (isAbout) { risk |= h.risk; good |= h.good; }
+    return { ...x, score, risk: isAbout ? h.risk : 0 };
   });
   const labels = (bits, list) => list.filter((f) => bits & f.bit).map((f) => f.label);
   return {
@@ -113,14 +139,18 @@ export function marketMood(headlines, { vix = null, spyChange = null } = {}) {
  * Trains on the older 75%, tests on the newest 25% (samples must be oldest first).
  * Returns null if there isn't enough data yet.
  */
-export function trainNewsModel(samples, { minSamples = 3000 } = {}) {
-  if (samples.length < minSamples) return null;
-  const cut = Math.floor(samples.length * 0.75);
+export function trainNewsModel(samples, { minSamples = 3000, minDays = 40, ignore = new Set() } = {}) {
+  const days = [...new Set(samples.map((r) => r.day))].sort();
+  if (samples.length < minSamples || days.length < minDays) return null;
+  // Split by DAY: every headline from a test day is unseen, so the model can't just memorize
+  // "this company had a good day". Company names and tickers are ignored for the same reason.
+  const cutDay = days[Math.floor(days.length * 0.75)];
+  const words = (t) => new Set(tokens(t).filter((w) => !ignore.has(w)));
   const fit = (rows) => {
     const counts = [new Map(), new Map()], totals = [0, 0], docs = [0, 0];
     for (const r of rows) {
       docs[r.up]++;
-      for (const w of new Set(tokens(r.title))) { counts[r.up].set(w, (counts[r.up].get(w) || 0) + 1); totals[r.up]++; }
+      for (const w of words(r.title)) { counts[r.up].set(w, (counts[r.up].get(w) || 0) + 1); totals[r.up]++; }
     }
     const vocab = new Set([...counts[0].keys(), ...counts[1].keys()]);
     const logp = {};
@@ -131,11 +161,11 @@ export function trainNewsModel(samples, { minSamples = 3000 } = {}) {
     }
     return { logp, prior: Math.log((docs[1] + 1) / (docs[0] + 1)) };
   };
-  const model = fit(samples.slice(0, cut));
-  const test = samples.slice(cut);
+  const train = samples.filter((r) => r.day < cutDay), test = samples.filter((r) => r.day >= cutDay);
+  const model = fit(train);
   const p = test.map((r) => predictNews(model, r.title));
   const auc = aucOf(p, test.map((r) => r.up));
-  return { ...model, auc, trained: cut, tested: test.length, active: auc >= 0.55 };
+  return { ...model, auc, trained: train.length, tested: test.length, days: days.length, active: auc >= 0.55 };
 }
 
 export function predictNews(model, title) {

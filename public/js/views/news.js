@@ -37,8 +37,8 @@ export async function renderNews(app) {
       <section class="card">
         <h2>🔥 Trending now</h2>
         <p class="small muted">Stocks in the news far more than usual, or on Yahoo's most-searched list. Busy news means bigger moves, both ways.</p>
-        ${d.trending.length ? `<div class="table-wrap"><table class="table compact"><thead><tr><th>Stock</th><th class="num">Headlines (2 days)</th><th>Tone</th></tr></thead><tbody>
-          ${d.trending.map((t) => `<tr><td><a href="#/stock/${encodeURIComponent(t.symbol)}"><strong>${esc(t.symbol)}</strong></a>${t.yahoo ? ' <span class="badge flat" title="On Yahoo Finance\'s trending list">Yahoo trending</span>' : ''}</td><td class="num">${t.n} <span class="sub">${t.buzz}× normal</span></td><td class="${tone(t.score)}">${toneWord(t.score)}</td></tr>`).join('')}
+        ${d.trending.length ? `<div class="table-wrap"><table class="table compact"><thead><tr><th>Stock</th><th class="num">Headlines today</th><th>Tone</th></tr></thead><tbody>
+          ${d.trending.map((t) => `<tr><td><a href="#/stock/${encodeURIComponent(t.symbol)}"><strong>${esc(t.symbol)}</strong></a>${t.yahoo ? ' <span class="badge flat" title="On Yahoo Finance\'s trending list">Yahoo trending</span>' : ''}</td><td class="num">${t.n}${t.buzz != null ? ` <span class="sub">${t.buzz}× normal</span>` : ''}</td><td class="${tone(t.score)}">${toneWord(t.score)}</td></tr>`).join('')}
         </tbody></table></div>` : '<p class="muted">Nothing stands out right now.</p>'}
         ${d.yahooTrending?.length ? `<p class="small muted">Yahoo's trending list (all stocks): ${d.yahooTrending.slice(0, 15).map((s) => `<a href="#/stock/${encodeURIComponent(s)}">${esc(s)}</a>`).join(', ')}</p>` : ''}
       </section>
@@ -56,7 +56,7 @@ export async function renderNews(app) {
       <h2>🧠 The news AI</h2>
       <p>Every headline is scored with a finance word list ("beats", "upgrade", "raises guidance" vs "misses", "downgrade", "lawsuit", "offering"). StockWise also saves every headline it reads, then checks how each stock did against the S&amp;P 500 the next day. A learning model trains on that and only switches on once it beats a coin flip on headlines it never saw.</p>
       <p class="small"><strong>Status:</strong> ${model.status === 'active' ? `<span class="up">active</span>: it predicted next-day direction better than chance on ${model.tested} unseen headlines (AUC ${model.auc}).`
-        : model.status === 'collecting' ? `collecting: ${model.saved?.toLocaleString('en-US') ?? 0} labeled headlines saved, ${model.needed?.toLocaleString('en-US')} needed before it trains. Until then the word list does the scoring.`
+        : model.status === 'collecting' ? `collecting: ${model.saved?.toLocaleString('en-US') ?? 0} labeled headlines over ${model.days ?? 0} trading days saved so far. It needs ${model.needed?.toLocaleString('en-US')} headlines over at least 40 trading days before it trains, so it learns about news, not about which companies had a good week. Until then the word list does the scoring.`
           : `trained but not good enough yet (AUC ${model.auc} on ${model.tested} unseen headlines; it needs 0.55), so it stays off. It retrains every update.`}</p>
       <p class="small muted">Honest note: news is mostly priced in within minutes, and headline tone predicts direction only weakly. Its real value here is avoiding trouble: skipping stocks with lawsuits, downgrades, offerings or earnings surprises coming.</p>
     </section>`;

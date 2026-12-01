@@ -16,6 +16,18 @@ test('headline scoring and risk flags', () => {
   assert.equal(scoreHeadline('Should you buy Apple stock now?').score, 0);
 });
 
+test('law-firm ads are ignored, and flags need the company to be named', () => {
+  const now = Date.parse('2026-12-01T14:00:00Z');
+  const s = summarizeNews([
+    { title: 'Rosen Law Firm reminds investors of Acme class action lead plaintiff deadline', t: now - 3600e3 },
+    { title: 'Regulators probe Widgetco over safety claims', t: now - 3600e3 },
+    { title: 'FTC sues Widgetco over pricing', t: now - 3600e3 },
+  ], { now, names: ['ACME', 'Acme'] });
+  assert.equal(s.n, 2, 'the ad is dropped');
+  assert.equal(s.risk, 0, 'the lawsuit is about another company');
+  assert.ok(!scoreHeadline('AI agents investigate cyber threats').risk, '"investigate" alone is not a legal risk');
+});
+
 test('news summary weighs recent headlines and keeps the flags', () => {
   const now = Date.parse('2026-12-01T14:00:00Z');
   const s = summarizeNews([
@@ -38,9 +50,19 @@ test('market mood from the fear gauge, the S&P and headlines', () => {
 test('the news model only switches on when it beats a coin flip on unseen headlines', () => {
   assert.equal(trainNewsModel([{ title: 'x', up: 1 }]), null, 'not enough data');
   const rows = [];
-  for (let i = 0; i < 4000; i++) rows.push(i % 2 ? { title: `Company ${i} soars on blowout quarter`, up: 1 } : { title: `Company ${i} sinks on weak demand`, up: 0 });
+  const day = (i) => `2026-${String(1 + Math.floor(i / 400)).padStart(2, '0')}-${String(1 + (i % 20)).padStart(2, '0')}`;
+  for (let i = 0; i < 4000; i++) rows.push(i % 2 ? { title: `Company ${i} soars on blowout quarter`, up: 1, day: day(i) } : { title: `Company ${i} sinks on weak demand`, up: 0, day: day(i) });
+  rows.sort((a, b) => a.day.localeCompare(b.day));
+  assert.equal(trainNewsModel(rows.filter((r) => r.day < '2026-02'), { minSamples: 100 }), null, 'needs 40+ trading days');
   const m = trainNewsModel(rows);
   assert.ok(m.active && m.auc > 0.9);
+  assert.ok(m.days >= 40);
+  // Company names are ignored, so a model can't just memorize who had a good week.
+  const leak = [];
+  for (let d = 0; d < 60; d++) for (let k = 0; k < 60; k++) leak.push({ title: d % 2 ? `Zorbco update ${k}` : `Quixly update ${k}`, up: d % 2, day: `2026-${String(1 + Math.floor(d / 28)).padStart(2, '0')}-${String(1 + (d % 28)).padStart(2, '0')}` });
+  leak.sort((a, b) => a.day.localeCompare(b.day));
+  const blind = trainNewsModel(leak, { ignore: new Set(['zorbco', 'quixly']) });
+  assert.ok(!blind.active, `ignored names leave nothing to learn (auc ${blind.auc})`);
   assert.ok(predictNews(m, 'Widget maker soars on blowout quarter') > 0.5);
 });
 

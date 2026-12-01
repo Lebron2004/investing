@@ -187,23 +187,37 @@ async function buildNews() {
   // Learning: label every saved headline by how its stock did vs the S&P 500 on the next session.
   const archive = demoOnly ? {} : await archiveNews(`${root}.cache/news/archive.json`, raw.bySymbol);
   const samples = newsSamples(archive, (sym) => loaded.get(sym)?.candles, spy);
-  const nm = trainNewsModel(samples);
+  // Company names and tickers aren't allowed to drive the model (it would just learn who had a good week).
+  const ignore = new Set(stocks.flatMap((u) => [u.symbol.toLowerCase(), ...tokensOf(u.name)]));
+  const nm = trainNewsModel(samples, { ignore });
   const activeModel = nm?.active ? nm : null;
   const bySymbol = {};
-  for (const u of stocks) bySymbol[u.symbol] = summarizeNews(raw.bySymbol[u.symbol] || [], { model: activeModel });
-  const counts = Object.values(bySymbol).map((x) => x.n).sort((a, b) => a - b);
-  const median = counts[Math.floor(counts.length / 2)] || 1;
+  for (const u of stocks) bySymbol[u.symbol] = summarizeNews(raw.bySymbol[u.symbol] || [], { model: activeModel, names: nameWords(u.name, u.symbol) });
+  // Buzz: headlines in the last 24 hours vs this stock's normal day (from saved headlines, once
+  // there are 5+ days of them). Yahoo's most-searched list counts as trending too.
   const yahooTrending = new Set(raw.trending);
-  for (const [sym, x] of Object.entries(bySymbol)) { x.buzz = Math.round((x.n / median) * 10) / 10; x.trending = yahooTrending.has(sym) || x.buzz >= 2; }
+  const now = Date.now();
+  for (const [sym, x] of Object.entries(bySymbol)) {
+    const items = raw.bySymbol[sym] || [];
+    const today = items.filter((h) => now - h.t < 864e5).length;
+    // "Normal" only counts days StockWise has actually been saving this stock's news.
+    const since = archive._since?.[sym] ?? now;
+    const span = Math.min(14, (now - since) / 864e5 - 1);
+    const past = (archive[sym] || []).filter(([t]) => t >= since && now - t >= 864e5 && now - t < 15 * 864e5);
+    const normal = span >= 5 ? past.length / span : null;
+    x.today = today;
+    x.buzz = normal ? Math.round((today / Math.max(1, normal)) * 10) / 10 : null;
+    x.trending = yahooTrending.has(sym) || (x.buzz != null && x.buzz >= 2 && today >= 5);
+  }
   const marketNow = raw.market.filter((h) => Date.now() - h.t < 36 * 3600e3);
   return {
     updated: manifest.updated, source: demoOnly ? 'demo' : 'live',
     mood: marketMood(marketNow.slice(0, 40), { vix, spyChange }),
     market: marketNow.slice(0, 20).map((h) => ({ ...h, score: scoreHeadline(h.title).score })),
-    trending: Object.entries(bySymbol).filter(([, x]) => x.trending).sort((a, b) => b[1].buzz - a[1].buzz).slice(0, 15).map(([symbol, x]) => ({ symbol, n: x.n, buzz: x.buzz, score: x.score, yahoo: yahooTrending.has(symbol) })),
+    trending: Object.entries(bySymbol).filter(([, x]) => x.trending).sort((a, b) => (b[1].buzz ?? 0) - (a[1].buzz ?? 0) || b[1].today - a[1].today).slice(0, 15).map(([symbol, x]) => ({ symbol, n: x.today, buzz: x.buzz, score: x.score, yahoo: yahooTrending.has(symbol) })),
     yahooTrending: raw.trending,
     bySymbol,
-    model: nm ? { status: nm.active ? 'active' : 'not good enough yet', auc: Math.round(nm.auc * 1000) / 1000, trained: nm.trained, tested: nm.tested } : { status: 'collecting', saved: samples.length, needed: 3000 },
+    model: nm ? { status: nm.active ? 'active' : 'not good enough yet', auc: Math.round(nm.auc * 1000) / 1000, trained: nm.trained, tested: nm.tested } : { status: 'collecting', saved: samples.length, days: new Set(samples.map((x) => x.day)).size, needed: 3000 },
     errors: raw.errors.slice(0, 5),
   };
 }
@@ -214,6 +228,7 @@ function newsSamples(archive, candlesOf, spy) {
   const spyDays = spy.map((c) => new Date(c.t).toISOString().slice(0, 10));
   const out = [];
   for (const [sym, rows] of Object.entries(archive)) {
+    if (!Array.isArray(rows)) continue; // skip bookkeeping like _since
     const c = candlesOf(sym);
     if (!c) continue;
     const days = new Map(c.map((x, i) => [new Date(x.t).toISOString().slice(0, 10), i]));
@@ -224,10 +239,27 @@ function newsSamples(archive, candlesOf, spy) {
       const i = days.get(spyDays[k]);
       if (i == null || i < 1) continue;
       const excess = (c[i].close / c[i - 1].close) - (spy[k].close / spy[k - 1].close);
-      out.push({ t, title, up: excess > 0 ? 1 : 0 });
+      out.push({ t, title, day: spyDays[k], up: excess > 0 ? 1 : 0 });
     }
   }
   return out.sort((a, b) => a.t - b.t);
+}
+
+function tokensOf(name) { return name.toLowerCase().match(/[a-z][a-z'-]+/g) || []; }
+// Words that identify the company in a headline: the ticker and the name ("Apple", "Bank of America",
+// "Costco" for "Costco Wholesale"). Common words ("Southern", "Capital", "Target") only count as
+// part of the full name, so "Norfolk Southern" or "price target" don't match.
+function nameWords(name, symbol) {
+  const COMMON = new Set(['Southern', 'Capital', 'General', 'American', 'United', 'Public', 'First', 'National', 'International', 'Global', 'Home', 'Bank', 'Target', 'Union', 'Consolidated', 'Duke', 'Dominion', 'Booking', 'Progressive', 'Delta', 'Advanced', 'Applied', 'Texas', 'Eli', 'Charles', 'Marathon', 'Linde', 'Walt', 'Philip', 'Johnson', 'Procter', 'Thermo', 'Lam', 'Micron', 'Oracle', 'Visa', 'Intel', 'Ford']);
+  const base = name.replace(/\b(Inc|Corp|Corporation|Co|Company|Holdings|Group|plc|Ltd|Technologies|Platforms|Wholesale|Industries)\b\.?/gi, '').replace(/[,]/g, '').replace(/\s+/g, ' ').trim();
+  const first = base.split(' ')[0];
+  const out = [symbol, name.replace(/[,]/g, '')];
+  if (!COMMON.has(base)) out.push(base);
+  if (first.length >= 4 && first !== base && !COMMON.has(first)) out.push(first);
+  if (COMMON.has(base)) out.push(`${base} Corp`, `${base} Co`, `${base} Inc`, `${base} stock`, `${base} shares`, `${base}'s`);
+  // A handful of very common one-word names still identify the company when standing alone.
+  if (['Micron', 'Oracle', 'Visa', 'Intel', 'Ford', 'Linde'].includes(base)) out.push(base);
+  return [...new Set(out.filter(Boolean))];
 }
 
 function demoHeadlines(u, i) {
