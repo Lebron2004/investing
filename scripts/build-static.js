@@ -56,7 +56,8 @@ await rm(out, { recursive: true, force: true });
 await cp(`${root}public/`, out, { recursive: true });
 await mkdir(`${out}data/history`, { recursive: true });
 await writeFile(`${out}.nojekyll`, '');
-await stampVersion(process.env.GITHUB_SHA?.slice(0, 10) || Date.now().toString(36));
+const BUILD = process.env.GITHUB_SHA?.slice(0, 10) || Date.now().toString(36);
+await stampVersion(BUILD);
 
 // Browsers (and GitHub Pages' 10-minute cache) can keep old copies of the scripts after a deploy,
 // which shows up as "Page not found" for brand-new pages. Adding ?v=<build> to every script and
@@ -72,7 +73,8 @@ async function stampVersion(v) {
   await writeFile(`${out}index.html`, html.replace('href="styles.css"', `href="styles.css?v=${v}"`).replace('src="js/app.js"', `src="js/app.js?v=${v}"`));
 }
 
-const manifest = { updated: new Date().toISOString(), symbols: [] };
+// `build` lets open pages notice a new version of the code and reload themselves (see app.js).
+const manifest = { updated: new Date().toISOString(), build: BUILD, symbols: [] };
 const scan = [];
 const inUniverse = new Set(UNIVERSE.map((u) => u.symbol));
 const counts = { live: 0, demo: 0, missing: 0, fundamentals: 0 };

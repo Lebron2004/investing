@@ -9,7 +9,9 @@ export const staticSite = fetch('data/manifest.json', { cache: 'no-cache' })
   .then((r) => (r.ok ? r.json() : null))
   .catch(() => null);
 let dataVersion = null; // changes whenever new prices are published
-staticSite.then((m) => { dataVersion = m?.updated ?? null; });
+let remoteBuild = null;  // version of the site's code that's currently published
+staticSite.then((m) => { dataVersion = m?.updated ?? null; remoteBuild = m?.build ?? null; });
+export const publishedBuild = () => remoteBuild;
 
 // Mirrors dataFileName() in lib/market-data.js.
 const dataFileName = (symbol) => `${symbol.toUpperCase().replace(/[^A-Z0-9.-]/g, '_')}.json`;
@@ -46,7 +48,9 @@ export async function checkForNewData() {
     const static_ = await staticSite;
     const r = await fetch(static_ ? 'data/manifest.json' : 'api/status', { cache: 'no-store' });
     if (!r.ok) return null;
-    const v = (await r.json()).updated;
+    const m = await r.json();
+    if (m.build) remoteBuild = m.build;
+    const v = m.updated;
     if (v && v !== dataVersion) return v;
   } catch { /* offline: try again later */ }
   return null;

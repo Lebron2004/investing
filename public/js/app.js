@@ -1,5 +1,5 @@
 // Hash router + global search box.
-import { searchSymbols, staticSite, esc, checkForNewData, useDataVersion, lastUpdated, liveStatus, settings } from './api.js';
+import { searchSymbols, staticSite, esc, checkForNewData, useDataVersion, lastUpdated, liveStatus, settings, publishedBuild } from './api.js';
 import { renderWatchlist } from './views/watchlist.js';
 import { renderAnalyze } from './views/analyze.js';
 import { renderIdeas } from './views/ideas.js';
@@ -166,15 +166,17 @@ function hidePill() { pendingVersion = null; }
 
 function offerRefresh(v) {
   pendingVersion = v || 'live';
+  const code = pendingVersion === 'code';
   pill.className = 'live-pill pending';
-  pill.innerHTML = '<span class="dot"></span>New prices · Refresh';
-  pill.title = 'Newer prices are available. Click to update this page.';
+  pill.innerHTML = `<span class="dot"></span>${code ? 'New version · Reload' : 'New prices · Refresh'}`;
+  pill.title = code ? 'A newer version of StockWise was published. Click to load it.' : 'Newer prices are available. Click to update this page.';
   pill.hidden = false;
   pill.disabled = false;
 }
 
 pill.addEventListener('click', () => {
   if (!pendingVersion) return;
+  if (pendingVersion === 'code') { location.replace(`${location.pathname}?v=${publishedBuild()}&r=${Date.now().toString(36)}${location.hash}`); return; }
   if (pendingVersion !== 'live') useDataVersion(pendingVersion);
   route(true);
 });
@@ -182,9 +184,28 @@ pill.addEventListener('click', () => {
 // Pages that keep themselves up to date (and hold results you'd lose on a re-render).
 const SELF_UPDATING = /^#\/(autopilot|crypto)\b/;
 
+// --- New versions of the site ---------------------------------------------------------
+// The build stamps its version into every script URL (?v=...) and into data/manifest.json. When a
+// newer version is published, an open page reloads itself so it never keeps running old code.
+const BUILD = new URL(import.meta.url).searchParams.get('v');
+function checkForNewCode() {
+  const latest = publishedBuild();
+  if (!BUILD || !latest || latest === BUILD) return false;
+  let tried = null;
+  try { tried = sessionStorage.getItem('sw:reloadedFor'); } catch { /* storage blocked */ }
+  const busy = dirty || ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName);
+  if (tried === latest || busy) { offerRefresh('code'); return true; } // don't loop, and don't interrupt typing
+  try { sessionStorage.setItem('sw:reloadedFor', latest); } catch { /* storage blocked */ }
+  // A new query string makes the browser fetch a fresh index.html instead of a cached copy.
+  location.replace(`${location.pathname}?v=${latest}${location.hash}`);
+  return true;
+}
+staticSite.then(() => checkForNewCode());
+
 async function tick() {
-  if (SELF_UPDATING.test(location.hash)) return;
   const v = await checkForNewData();
+  if (checkForNewCode()) return;
+  if (SELF_UPDATING.test(location.hash)) return;
   const liveDue = settings().finnhubKey && Date.now() - lastRender > 55000;
   if (v || liveDue) {
     const busy = dirty || ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName);
