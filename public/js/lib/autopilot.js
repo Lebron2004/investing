@@ -131,6 +131,29 @@ export function newBotAccount(rules) {
   return { startCash: rules.startCash, cash: rules.startCash, created: Date.now(), days: [], trades: [], dayTrades: [] };
 }
 
+// Saved state from older versions of the site can miss newer fields (e.g. `tips`). Every load goes
+// through here, so an update never breaks a saved bot. Anything unusable is reset, not trusted.
+export function restoreBotState(raw) {
+  const rules = normalizeRules(raw?.rules || DEFAULT_RULES);
+  if (!raw?.account || typeof raw.account !== 'object') {
+    return { enabled: false, rules, account: newBotAccount(rules), today: null, status: null, lastTick: null };
+  }
+  const acc = raw.account;
+  const arr = (v) => (Array.isArray(v) ? v : []);
+  const startCash = Number(acc.startCash) > 0 ? Number(acc.startCash) : rules.startCash;
+  const account = { ...newBotAccount({ startCash }), ...acc, startCash, cash: Number.isFinite(acc.cash) ? acc.cash : startCash, days: arr(acc.days), trades: arr(acc.trades), dayTrades: arr(acc.dayTrades) };
+  let today = raw.today;
+  const usable = today && typeof today === 'object' && typeof today.day === 'string' && today.watch && typeof today.watch === 'object'
+    && Array.isArray(today.positions) && Array.isArray(today.log);
+  if (!usable) today = null;
+  else {
+    // Keep the day's budget (it can be above the starting cash after profits); fill in everything else.
+    const dayRules = normalizeRules({ ...today.rules, startCash: 1e7 });
+    today = { spy: { open: null, last: null }, fills: [], spent: 0, trades: 0, realized: 0, halted: null, done: false, pdtUsed: 0, ...today, rules: { ...dayRules, startCash } };
+  }
+  return { ...raw, enabled: !!raw.enabled, rules: { ...rules, startCash }, account, today };
+}
+
 // --- Watchlist ------------------------------------------------------------------------------
 /**
  * records: [{ symbol, sector, prevClose, atr, pBig, dollarVol }] for the coming session.

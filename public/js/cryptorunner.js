@@ -4,7 +4,7 @@
 
 import { store } from './api.js';
 import { recentBars } from './cryptodata.js';
-import { normalizeCryptoRules, DEFAULT_CRYPTO_RULES, newCryptoAccount, prepare, stepBar, checkBreaker, closePosition, TIMEFRAMES } from './lib/cryptobot.js';
+import { normalizeCryptoRules, newCryptoAccount, prepare, stepBar, checkBreaker, closePosition, restoreCryptoState, TIMEFRAMES } from './lib/cryptobot.js';
 
 const KEY = 'cryptoBot';
 const LOCK = 'cryptoBotLock';
@@ -13,11 +13,9 @@ const tabId = Math.random().toString(36).slice(2);
 const listeners = new Set();
 let timer = null, running = false;
 
+// Always read through restoreCryptoState, so data saved by an older version still loads.
 export function cryptoState() {
-  const st = store.get(KEY, null);
-  if (st?.account) return st;
-  const rules = normalizeCryptoRules(DEFAULT_CRYPTO_RULES);
-  return { enabled: false, rules, account: newCryptoAccount(rules), status: null, lastTick: null, prices: {} };
+  return restoreCryptoState(store.get(KEY, null));
 }
 function save(st) { store.set(KEY, st); for (const fn of listeners) { try { fn(st); } catch { /* page closed */ } } }
 export const onCryptoChange = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };

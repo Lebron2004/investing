@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeCryptoRules, replayCrypto, trainCrypto, newCryptoAccount, prepare, stepBar, checkBreaker, equity } from '../public/js/lib/cryptobot.js';
+import { normalizeCryptoRules, replayCrypto, trainCrypto, newCryptoAccount, prepare, stepBar, checkBreaker, equity, restoreCryptoState } from '../public/js/lib/cryptobot.js';
 
 const H = 6 * 3600e3;
 const bars = (closes) => closes.map((c, i) => ({ t: Date.UTC(2026, 0, 1) + i * H, open: c, high: c * 1.005, low: c * 0.995, close: c, volume: 1 }));
@@ -44,4 +44,15 @@ test('train picks on the older part and reports the newer part', () => {
   assert.ok(t.best.settings.strategy);
   assert.equal(typeof t.best.test.ret, 'number');
   assert.equal(typeof t.best.test.holdRet, 'number');
+});
+
+test('crypto state saved by an older version is repaired', () => {
+  const st = restoreCryptoState({ enabled: true, rules: { coins: ['BTC', 'NOPE'], strategy: 'old-one' }, account: { startCash: 100, cash: 90, positions: [{ coin: 'BTC', qty: 0.001, entry: 60000, stop: 55000, cost: 60, fees: 0 }, null] } });
+  assert.deepEqual(st.rules.coins, ['BTC']);
+  assert.equal(st.rules.strategy, 'turtle');
+  assert.equal(st.account.positions.length, 1);
+  assert.deepEqual(st.account.log, []);
+  assert.deepEqual(st.account.lastBar, {});
+  assert.equal(st.account.peak, 100);
+  assert.equal(restoreCryptoState(undefined).account.cash, 100);
 });

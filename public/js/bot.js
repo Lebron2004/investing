@@ -5,8 +5,8 @@
 import { getDeskData, getLearned, liveQuotes, settings, store } from './api.js';
 import { nyClock } from './lib/daytrade.js';
 import {
-  DEFAULT_RULES, normalizeRules, newBotAccount, pickWatchlist, newDay, step, endDay, setMarket,
-  setOpeningRange, haltDay, rebuildWatch, applyLearned, OPEN_MIN,
+  normalizeRules, newBotAccount, pickWatchlist, newDay, step, endDay, setMarket,
+  setOpeningRange, haltDay, rebuildWatch, applyLearned, restoreBotState, OPEN_MIN,
 } from './lib/autopilot.js';
 
 const KEY = 'autopilot';
@@ -16,11 +16,9 @@ const tabId = Math.random().toString(36).slice(2);
 const listeners = new Set();
 let timer = null, running = false;
 
+// Always read through restoreBotState, so data saved by an older version of the site still loads.
 export function botState() {
-  const st = store.get(KEY, null);
-  if (st?.account) return st;
-  const rules = normalizeRules(DEFAULT_RULES);
-  return { enabled: false, rules, account: newBotAccount(rules), today: null, status: null, lastTick: null };
+  return restoreBotState(store.get(KEY, null));
 }
 
 function save(st) {

@@ -71,7 +71,7 @@ async function route(refresh = false) {
       else if (typeof done === 'function') done(); // the user already moved on: tidy up the old page
     } catch (err) {
       // A page that finished loading after you navigated away must not overwrite the new page.
-      if (myNav === navId) app.innerHTML = `<div class="card"><h2>Something went wrong</h2><p>${esc(err.message)}</p><p><a href="#/">Back to watchlist</a></p></div>`;
+      if (myNav === navId) showError(err, path);
     }
     if (myNav !== navId) return;
     window.scrollTo(0, refresh ? scrollY : 0);
@@ -79,6 +79,34 @@ async function route(refresh = false) {
     return;
   }
   app.innerHTML = '<div class="card"><h2>Page not found</h2><p><a href="#/">Go home</a></p></div>';
+}
+
+// What each page saves in the browser, so a broken page can offer to reset just its own data.
+const PAGE_DATA = {
+  '/autopilot': { keys: ['autopilot'], what: 'AutoPilot rules and its paper account' },
+  '/crypto': { keys: ['cryptoBot'], what: 'Crypto AutoPilot rules and its paper account' },
+  '/copy': { keys: ['copyPrefs', 'copyFollow'], what: 'Copy Trades choices and your followed copy portfolio' },
+  '/desk': { keys: ['desk'], what: 'Day Trade Desk budget settings' },
+  '/order': { keys: ['orderHelper'], what: 'Order Helper form' },
+  '/practice': { keys: ['paper'], what: 'Practice account and its trades' },
+};
+
+function showError(err, path) {
+  console.error(err);
+  const data = PAGE_DATA[path || '/'];
+  app.innerHTML = `<div class="card">
+    <h2>Something went wrong</h2>
+    <p>This page hit an error: <code>${esc(err.message)}</code></p>
+    <p class="ap-buttons"><button class="btn" type="button" id="err-retry">Try again</button> <a class="btn ghost" href="#/">Back to watchlist</a>
+      ${data ? '<button class="btn ghost danger" type="button" id="err-reset">Reset this page\'s saved data</button>' : ''}</p>
+    ${data ? `<p class="small muted">If it keeps happening, resetting clears only this page's saved data (${esc(data.what)}). Everything else on the site stays as it is.</p>` : ''}
+  </div>`;
+  app.querySelector('#err-retry').addEventListener('click', () => route());
+  app.querySelector('#err-reset')?.addEventListener('click', () => {
+    if (!confirm(`Reset ${data.what}? This can't be undone.`)) return;
+    for (const k of data.keys) { try { localStorage.removeItem(`sw:${k}`); } catch { /* storage blocked */ } }
+    route();
+  });
 }
 
 window.addEventListener('hashchange', () => route());

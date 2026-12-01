@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeRules, pickWatchlist, newDay, step, endDay, newBotAccount, replay, tune, dayTradesInWindow, businessDaysBack, haltDay, ruleWarnings } from '../public/js/lib/autopilot.js';
+import { normalizeRules, pickWatchlist, newDay, step, endDay, newBotAccount, replay, tune, dayTradesInWindow, businessDaysBack, haltDay, ruleWarnings, restoreBotState } from '../public/js/lib/autopilot.js';
 import { demoIntradayDay } from '../lib/demo-intraday.js';
 
 const rec = (symbol, extra = {}) => ({ symbol, sector: 'Technology', prevClose: 20, atr: 0.8, pBig: 0.5, dollarVol: 1e9, ...extra });
@@ -173,4 +173,28 @@ test('demo intraday bars match the daily candle', () => {
   assert.ok(Math.abs(b.at(-1)[4] - 10.3) < 1e-9);
   assert.ok(Math.abs(Math.max(...b.map((x) => x[2])) - 10.6) < 1e-6);
   assert.ok(Math.abs(Math.min(...b.map((x) => x[3])) - 9.7) < 1e-6);
+});
+
+test('settings saved by an older version load instead of crashing', () => {
+  // Saved before the big-investor playbook existed: no tips / autoLearn, an unfinished day.
+  const old = {
+    enabled: true,
+    rules: { startCash: 100, budget: 80, riskPct: 0.02, maxDailyLoss: 5, maxTrades: 2, maxOpen: 1, pdt: true, cashAccount: true, sectors: null, allow: ['SOFI'], block: [], orMinutes: 30 },
+    account: { startCash: 100, cash: 103.5, created: 1, days: [{ day: '2026-11-02', pl: 3.5, trades: 1 }], trades: [] },
+    today: { day: '2026-11-03', rules: { budget: 103.5, orMinutes: 30 }, watch: {}, positions: [], log: [] },
+  };
+  const st = restoreBotState(old);
+  assert.deepEqual(st.rules.tips, [], 'missing tips become an empty list');
+  assert.equal(st.rules.autoLearn, false);
+  assert.deepEqual(st.rules.allow, ['SOFI']);
+  assert.equal(st.rules.budget, 80);
+  assert.deepEqual(st.account.dayTrades, [], 'missing lists are filled in');
+  assert.equal(st.account.days.length, 1, 'history is kept');
+  assert.equal(st.today.rules.budget, 103.5, 'the day keeps its budget');
+  assert.deepEqual(st.today.rules.tips, []);
+  assert.equal(st.enabled, true);
+  // Junk is reset rather than trusted.
+  assert.equal(restoreBotState({ ...old, today: { day: 5 } }).today, null);
+  assert.equal(restoreBotState(null).account.cash, 100);
+  assert.equal(restoreBotState({ rules: 'nonsense', account: 7 }).rules.budget, 100);
 });

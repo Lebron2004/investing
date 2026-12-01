@@ -120,6 +120,24 @@ function exitSignal(p, i, rules) {
 export function newCryptoAccount(rules) {
   return { startCash: rules.startCash, cash: rules.startCash, peak: rules.startCash, positions: [], trades: [], log: [], halted: null, dayLoss: {}, lastBar: {}, created: Date.now() };
 }
+// Repairs saved state from older versions (missing fields) instead of crashing on it.
+export function restoreCryptoState(raw) {
+  const rules = normalizeCryptoRules(raw?.rules || DEFAULT_CRYPTO_RULES);
+  if (!raw?.account || typeof raw.account !== 'object') {
+    return { enabled: false, rules, account: newCryptoAccount(rules), status: null, lastTick: null, prices: {} };
+  }
+  const acc = raw.account;
+  const arr = (v) => (Array.isArray(v) ? v : []);
+  const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+  const startCash = Number(acc.startCash) > 0 ? Number(acc.startCash) : rules.startCash;
+  const account = {
+    ...newCryptoAccount({ startCash }), ...acc, startCash,
+    cash: Number.isFinite(acc.cash) ? acc.cash : startCash, peak: Number.isFinite(acc.peak) ? acc.peak : startCash,
+    positions: arr(acc.positions).filter((p) => p && p.coin && p.qty > 0), trades: arr(acc.trades), log: arr(acc.log), dayLoss: obj(acc.dayLoss), lastBar: obj(acc.lastBar),
+  };
+  return { ...raw, enabled: !!raw.enabled, rules: { ...rules, startCash }, account, prices: obj(raw.prices) };
+}
+
 const utcDay = (t) => new Date(t).toISOString().slice(0, 10);
 const log = (a, t, coin, kind, text) => { a.log.push({ t, coin, kind, text }); if (a.log.length > 400) a.log.splice(0, a.log.length - 400); };
 const fmt = (n) => (n >= 100 ? n.toLocaleString('en-US', { maximumFractionDigits: 2 }) : n >= 1 ? n.toFixed(3) : n.toPrecision(4));
