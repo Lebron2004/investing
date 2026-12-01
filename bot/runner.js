@@ -21,7 +21,7 @@ const r2 = (n) => Math.round(n * 100) / 100;
 const ENTRY_TIMEOUT_MS = 90e3; // cancel a buy that hasn't filled in 90 seconds (the price ran away)
 
 const deskRecords = (data) => [...(data.stocks || []), ...(data.etfs || [])]
-  .map((r) => ({ symbol: r.symbol, sector: r.sector, prevClose: r.prevClose, atr: r.atr, pBig: r.pBig, dollarVol: r.dollarVol, flags: r.flags }));
+  .map((r) => ({ symbol: r.symbol, sector: r.sector, prevClose: r.prevClose, atr: r.atr, pBig: r.pBig, dollarVol: r.dollarVol, flags: r.flags, news: r.news, earningsIn: r.earningsIn }));
 
 /**
  * api: a Schwab client (or a fake in tests). accountHash: Schwab's id for the account.
@@ -124,8 +124,9 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
     } else {
       dayRules.budget = Math.min(rules.budget, st.account.cash);
     }
-    const { watch } = pickWatchlist(recs, dayRules, st.account);
-    st.today = newDay(clock.day, watch, dayRules, st.account, { broker: true });
+    const { watch, newsSkips } = pickWatchlist(recs, dayRules, st.account);
+    st.today = newDay(clock.day, watch, dayRules, st.account, { broker: true, mood: data.market?.mood, guarded: newsSkips });
+    if (data.market?.mood && dayRules.moodGuard && data.market.mood.level !== 'calm') say(`Market mood: ${data.market.mood.level}. ${data.market.mood.level === 'fearful' ? 'Sitting out today.' : data.market.mood.level === 'nervous' ? 'Half-size trades today.' : ''}`);
     if (pdtUsed != null) st.today.pdtUsed = Math.max(st.today.pdtUsed, pdtUsed);
     const age = (now() - Date.parse(data.updated)) / 3600e3;
     say(`${live ? '' : '[dry run] '}Good morning. Budget $${dayRules.budget.toFixed(2)}. Watching: ${watch.map((r) => r.symbol).join(', ') || 'nothing fits your rules today'}.${age > 30 ? ' (The AI forecasts are over a day old.)' : ''}`, { push: true });

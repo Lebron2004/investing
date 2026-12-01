@@ -2,7 +2,7 @@
 // page is open (in this tab or the installed app), checking prices every 30 seconds.
 // State lives in localStorage so it survives reloads. Only one tab trades at a time.
 
-import { getDeskData, getLearned, liveQuotes, settings, store } from './api.js';
+import { getDeskData, getLearned, liveQuotes, finnhubNews, settings, store } from './api.js';
 import { nyClock } from './lib/daytrade.js';
 import {
   normalizeRules, newBotAccount, pickWatchlist, newDay, step, endDay, setMarket,
@@ -74,7 +74,7 @@ export function resetBot(startCash) {
 }
 
 const deskRecords = (data) => [...(data.stocks || []), ...(data.etfs || [])]
-  .map((r) => ({ symbol: r.symbol, sector: r.sector, prevClose: r.prevClose, atr: r.atr, pBig: r.pBig, dollarVol: r.dollarVol, flags: r.flags, intraday: r.intraday }));
+  .map((r) => ({ symbol: r.symbol, sector: r.sector, prevClose: r.prevClose, atr: r.atr, pBig: r.pBig, dollarVol: r.dollarVol, flags: r.flags, news: r.news, earningsIn: r.earningsIn, intraday: r.intraday }));
 
 function claimLock() {
   const lock = store.get(LOCK, null);
@@ -129,8 +129,14 @@ async function runTick() {
       const learned = st.rules.autoLearn ? await getLearned().catch(() => null) : null;
       const { rules: learnedRules, note } = applyLearned(st.rules, learned);
       const dayRules = { ...learnedRules, budget: Math.min(st.rules.budget, st.account.cash) };
-      const { watch } = pickWatchlist(recs, dayRules, st.account);
-      st.today = newDay(clock.day, watch, dayRules, st.account);
+      // Fresher news for the likely candidates, straight from Finnhub (the site's news is a few hours old).
+      if (dayRules.newsGuard && settings().finnhubKey) {
+        const likely = pickWatchlist(recs, { ...dayRules, newsGuard: false, watch: dayRules.watch + 6 }, st.account).watch;
+        const fresh = await finnhubNews(likely.map((r) => r.symbol));
+        for (const r of recs) if (fresh[r.symbol]) r.news = fresh[r.symbol];
+      }
+      const { watch, newsSkips } = pickWatchlist(recs, dayRules, st.account);
+      st.today = newDay(clock.day, watch, dayRules, st.account, { mood: data.market?.mood, guarded: newsSkips });
       if (note) st.today.log.push({ m: clock.minutes, symbol: null, kind: 'info', text: note });
       const ageH = (Date.now() - Date.parse(data.updated)) / 3600e3;
       if (ageH > 30) st.today.log.push({ m: clock.minutes, symbol: null, kind: 'info', text: `Heads-up: the AI's forecasts are from ${new Date(data.updated).toLocaleDateString('en-US')} (the site hasn't updated since).` });

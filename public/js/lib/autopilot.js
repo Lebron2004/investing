@@ -15,6 +15,7 @@
 // open positions, allowed markets/symbols, trading hours and (optionally) the pattern-day-trader rule.
 
 import { TIP, passesTips, tipNames } from './playbook.js';
+import { RISK_BITS } from './newsscore.js';
 
 const r2 = (n) => Math.round(n * 100) / 100;
 export const OPEN_MIN = 570;   // 9:30 New York
@@ -46,6 +47,9 @@ export const DEFAULT_RULES = {
   marketFilter: true,  // only buy while SPY is above its opening price
   maxChase: 0.005,     // don't buy more than 0.5% above the trigger
   tips: [],            // big-investor playbook filters (see playbook.js)
+  newsGuard: true,     // skip stocks with risky news in the last 2 days (lawsuits, downgrades, guidance cuts…)
+  earningsGuard: true, // skip stocks that report earnings today or tomorrow
+  moodGuard: true,     // trade half size when the market is nervous, sit out when it's fearful
   autoLearn: false,    // each morning, use the settings and tips that tested best on recent unseen days
 };
 
@@ -81,6 +85,9 @@ export function normalizeRules(input = {}) {
     maxChase: num(x.maxChase, d.maxChase, 0, 0.05),
     tips: [...new Set((Array.isArray(x.tips) ? x.tips : []).filter((k) => TIP[k]))],
     autoLearn: !!x.autoLearn,
+    newsGuard: x.newsGuard !== false,
+    earningsGuard: x.earningsGuard !== false,
+    moodGuard: x.moodGuard !== false,
   };
   r.budget = Math.min(r.budget, r.startCash);
   return r;
@@ -165,6 +172,7 @@ export function pickWatchlist(records, rules, account) {
   const cash = Math.min(rules.budget, account?.cash ?? rules.budget);
   const riskBudget = rules.budget * rules.riskPct;
   const allow = new Set(rules.allow), block = new Set(rules.block);
+  const newsSkips = []; // stocks the loss guards kept out, and why (shown in the bot's log)
   const ok = records.filter((r) => {
     if (!(r.prevClose > 0) || !(r.atr > 0)) return out('no data');
     if (block.has(r.symbol)) return out('blocked by you');
@@ -177,18 +185,23 @@ export function pickWatchlist(records, rules, account) {
     if (!rules.fractional && r.prevClose > cash) return out('one share costs more than the budget');
     if (!rules.fractional && riskBudget < 0.4 * r.atr) return out('too volatile for your risk per trade');
     if (!passesTips(r.flags, rules.tips)) return out('doesn\'t pass your big-investor playbook');
+    if (rules.earningsGuard && r.earningsIn != null && r.earningsIn >= 0 && r.earningsIn <= 1) { newsSkips.push({ symbol: r.symbol, why: 'reports earnings today or tomorrow' }); return out('earnings today or tomorrow'); }
+    if (rules.newsGuard && r.news && ((r.news.r & RISK_BITS) || r.news.s <= -0.35)) {
+      newsSkips.push({ symbol: r.symbol, why: r.news.f?.length ? r.news.f.join(', ') : 'mostly negative headlines' });
+      return out('bad news in the last 2 days');
+    }
     return true;
   });
   ok.sort((a, b) => (b.pBig ?? 0) - (a.pBig ?? 0));
-  return { watch: ok.slice(0, rules.watch), counts, eligible: ok.length };
+  return { watch: ok.slice(0, rules.watch), counts, eligible: ok.length, newsSkips };
 }
 
 // --- One trading day --------------------------------------------------------------------------
 // broker: true when a real broker executes the orders (bot/schwab-bot.js). Then the broker's own
 // stop-loss and target orders close trades, and the runner reports fills back with the broker* functions.
-export function newDay(day, watchRecs, rules, account, { broker = false } = {}) {
+export function newDay(day, watchRecs, rules, account, { broker = false, mood = null, guarded = [] } = {}) {
   const s = {
-    day, rules, startCash: account.cash, broker,
+    day, rules, startCash: account.cash, broker, mood: mood?.level ?? null,
     watch: {}, spy: { open: null, last: null },
     positions: [], spent: 0, trades: 0, realized: 0, halted: null, done: false,
     log: [], fills: [],
@@ -199,6 +212,9 @@ export function newDay(day, watchRecs, rules, account, { broker = false } = {}) 
   log(s, OPEN_MIN - 30, null, 'info', watchRecs.length
     ? `Watching ${watchRecs.map((r) => r.symbol).join(', ')} (the AI's most likely big movers that fit your rules${who.length ? ` and ${[...new Set(who)].join(', ')}'s rules` : ''}).`
     : 'No stock fits your rules today, so the bot will sit out.');
+  if (guarded.length) log(s, OPEN_MIN - 30, null, 'skip', `Loss guards kept out: ${guarded.slice(0, 6).map((g) => `${g.symbol} (${g.why})`).join('; ')}${guarded.length > 6 ? ` and ${guarded.length - 6} more` : ''}.`);
+  if (rules.moodGuard && s.mood === 'fearful') log(s, OPEN_MIN - 30, null, 'halt', `The market mood is fearful${mood.why?.length ? `: ${mood.why.join(' ')}` : ''} Your market-mood guard keeps the bot out today.`);
+  else if (rules.moodGuard && s.mood === 'nervous') log(s, OPEN_MIN - 30, null, 'info', `The market mood is nervous${mood.why?.length ? `: ${mood.why.join(' ')}` : ''} Trades today use half the usual risk.`);
   return s;
 }
 
@@ -311,6 +327,7 @@ function entryBlock(s, m) {
   if (s.positions.length >= rules.maxOpen) return `Already holding ${s.positions.length} position${s.positions.length > 1 ? 's' : ''} (your limit).`;
   if (rules.pdt && s.pdtUsed >= 3) return 'Pattern-day-trader rule: 3 day trades in the last 5 business days already.';
   if (rules.marketFilter && s.spy.open && s.spy.last && s.spy.last < s.spy.open) return 'The S&P 500 is down on the day (your market filter).';
+  if (rules.moodGuard && s.mood === 'fearful') return 'The market mood is fearful today (your market-mood guard).';
   return null;
 }
 
@@ -327,7 +344,7 @@ function sizeEntry(s, w, fill, account) {
   const { rules } = s;
   const risk = Math.min(0.4 * w.atr, Math.max(0.15 * w.atr, fill - w.orLow));
   const lossRoom = rules.maxDailyLoss + Math.min(0, s.realized);
-  const riskDollars = Math.min(rules.budget * rules.riskPct, lossRoom);
+  const riskDollars = Math.min(rules.budget * rules.riskPct * (rules.moodGuard && s.mood === 'nervous' ? 0.5 : 1), lossRoom);
   const room = Math.min(rules.cashAccount ? rules.budget - s.spent : rules.budget - openCost(s), account.cash);
   const round = rules.fractional ? (x) => Math.floor(x * 1000) / 1000 : Math.floor;
   const shares = Math.max(0, round(Math.min(riskDollars / risk, room / fill)));

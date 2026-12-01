@@ -63,6 +63,7 @@ export function useDataVersion(v) {
   scanPromise = null;
   replayPromise = null;
   congressPromise = null;
+  newsPromise = null;
   intradayMemo.clear();
 }
 export const lastUpdated = () => dataVersion;
@@ -111,6 +112,26 @@ export async function liveQuotes(symbols, { maxAge } = {}) {
   return out;
 }
 
+// Latest headlines per stock from Finnhub (needs the free key), summarized for the bot's news guard:
+// { SYM: { s: score, r: risk bits, n: count, f: [flag labels] } }. Missing symbols = no data.
+export async function finnhubNews(symbols) {
+  const key = settings().finnhubKey;
+  if (!key || !symbols.length) return {};
+  const { summarizeNews } = await import('./lib/newsscore.js');
+  const day = (ms) => new Date(ms).toISOString().slice(0, 10);
+  const out = {};
+  await Promise.all(symbols.map(async (sym) => {
+    try {
+      const r = await fetch(`https://finnhub.io/api/v1/company-news?symbol=${encodeURIComponent(sym)}&from=${day(Date.now() - 3 * 864e5)}&to=${day(Date.now())}&token=${encodeURIComponent(key)}`);
+      if (!r.ok) return;
+      const items = (await r.json()).map((x) => ({ title: x.headline, t: x.datetime * 1000, source: x.source, link: x.url })).filter((x) => x.title);
+      const sum = summarizeNews(items);
+      if (sum.n) out[sym] = { s: sum.score, r: sum.risk, n: sum.n, f: sum.flags };
+    } catch { /* keep the site's news for this one */ }
+  }));
+  return out;
+}
+
 // Day Trade Desk data: AI forecasts + intraday snapshot (always fetched fresh).
 export async function getDeskData() {
   const m = await staticSite;
@@ -145,6 +166,17 @@ export function getSmartMoney() {
   });
   smartPromise.catch(() => { smartPromise = null; });
   return smartPromise;
+}
+// News summary (market mood, trending stocks, per-stock headlines). Built a few times a day.
+let newsPromise = null;
+export function getNews() {
+  newsPromise ??= staticSite.then(async (m) => {
+    const r = await fetch(m ? `data/news.json?v=${encodeURIComponent(dataVersion || m.updated)}` : 'api/news');
+    if (!r.ok) throw new Error('News isn\'t available yet. It appears after the next site update.');
+    return r.json();
+  });
+  newsPromise.catch(() => { newsPromise = null; });
+  return newsPromise;
 }
 let congressPromise = null;
 export function getCongress() {

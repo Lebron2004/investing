@@ -19,6 +19,8 @@ import { smartMoney } from '../lib/sec.js';
 import { learnSettings } from '../lib/learn.js';
 import { congressTrades, tradedTickers, demoCongress } from '../lib/congress.js';
 import { buyOutcomes, scorecards, clusterBuys } from '../public/js/lib/copytrade.js';
+import { fetchNews, archiveNews } from '../lib/news.js';
+import { summarizeNews, marketMood, trainNewsModel, scoreHeadline } from '../public/js/lib/newsscore.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const out = `${root}dist/`;
@@ -162,6 +164,78 @@ let smart = null;
   for (const e of smart.errors.slice(0, 8)) console.warn(`::warning::SEC: ${e}`);
 }
 
+// News: headlines for every stock, market mood, trending stocks, and a model that learns from saved
+// headlines how the stock did next. Summaries feed the bots' loss guards (see autopilot.js).
+const newsStarted = Date.now();
+const newsOut = await buildNews();
+console.log(`News: mood ${newsOut.mood.level}, ${Object.keys(newsOut.bySymbol).length} stocks, model ${newsOut.model.status} in ${((Date.now() - newsStarted) / 1000).toFixed(1)}s`);
+await writeFile(`${out}data/news.json`, JSON.stringify(newsOut));
+
+async function buildNews() {
+  const stocks = UNIVERSE.filter((u) => u.sector !== 'ETF' && loaded.has(u.symbol));
+  const spy = loaded.get('SPY')?.candles;
+  const spyChange = spy?.length > 1 ? spy.at(-1).close / spy.at(-2).close - 1 : null;
+  let vix = null;
+  if (!demoOnly) { try { vix = (await fetchHistory('^VIX', { log: () => {} })).candles.at(-1).close; } catch { /* optional */ } }
+  let raw;
+  if (demoOnly) {
+    raw = { bySymbol: Object.fromEntries(stocks.map((u, i) => [u.symbol, demoHeadlines(u, i)])), market: demoHeadlines({ symbol: 'SPY', name: 'The stock market' }, 3), trending: stocks.slice(0, 6).map((u) => u.symbol), errors: ['Demo mode: simulated headlines.'] };
+  } else {
+    raw = await fetchNews(stocks, { log: (m) => console.log(m) });
+    for (const e of raw.errors.slice(0, 5)) console.warn(`::warning::News: ${e}`);
+  }
+  // Learning: label every saved headline by how its stock did vs the S&P 500 on the next session.
+  const archive = demoOnly ? {} : await archiveNews(`${root}.cache/news/archive.json`, raw.bySymbol);
+  const samples = newsSamples(archive, (sym) => loaded.get(sym)?.candles, spy);
+  const nm = trainNewsModel(samples);
+  const activeModel = nm?.active ? nm : null;
+  const bySymbol = {};
+  for (const u of stocks) bySymbol[u.symbol] = summarizeNews(raw.bySymbol[u.symbol] || [], { model: activeModel });
+  const counts = Object.values(bySymbol).map((x) => x.n).sort((a, b) => a - b);
+  const median = counts[Math.floor(counts.length / 2)] || 1;
+  const yahooTrending = new Set(raw.trending);
+  for (const [sym, x] of Object.entries(bySymbol)) { x.buzz = Math.round((x.n / median) * 10) / 10; x.trending = yahooTrending.has(sym) || x.buzz >= 2; }
+  const marketNow = raw.market.filter((h) => Date.now() - h.t < 36 * 3600e3);
+  return {
+    updated: manifest.updated, source: demoOnly ? 'demo' : 'live',
+    mood: marketMood(marketNow.slice(0, 40), { vix, spyChange }),
+    market: marketNow.slice(0, 20).map((h) => ({ ...h, score: scoreHeadline(h.title).score })),
+    trending: Object.entries(bySymbol).filter(([, x]) => x.trending).sort((a, b) => b[1].buzz - a[1].buzz).slice(0, 15).map(([symbol, x]) => ({ symbol, n: x.n, buzz: x.buzz, score: x.score, yahoo: yahooTrending.has(symbol) })),
+    yahooTrending: raw.trending,
+    bySymbol,
+    model: nm ? { status: nm.active ? 'active' : 'not good enough yet', auc: Math.round(nm.auc * 1000) / 1000, trained: nm.trained, tested: nm.tested } : { status: 'collecting', saved: samples.length, needed: 3000 },
+    errors: raw.errors.slice(0, 5),
+  };
+}
+
+// [{ title, up }] oldest first: did the stock beat SPY on the first session after the headline?
+function newsSamples(archive, candlesOf, spy) {
+  if (!spy) return [];
+  const spyDays = spy.map((c) => new Date(c.t).toISOString().slice(0, 10));
+  const out = [];
+  for (const [sym, rows] of Object.entries(archive)) {
+    const c = candlesOf(sym);
+    if (!c) continue;
+    const days = new Map(c.map((x, i) => [new Date(x.t).toISOString().slice(0, 10), i]));
+    for (const [t, title] of rows) {
+      // First session that opens after the headline (9:30am New York ≈ 14:30 UTC).
+      const k = spyDays.findIndex((d) => Date.parse(`${d}T14:30:00Z`) > t);
+      if (k < 1) continue;
+      const i = days.get(spyDays[k]);
+      if (i == null || i < 1) continue;
+      const excess = (c[i].close / c[i - 1].close) - (spy[k].close / spy[k - 1].close);
+      out.push({ t, title, up: excess > 0 ? 1 : 0 });
+    }
+  }
+  return out.sort((a, b) => a.t - b.t);
+}
+
+function demoHeadlines(u, i) {
+  const now = Date.now();
+  const lines = [`${u.name} shares rally after strong quarterly results`, `${u.name} faces new lawsuit over product claims`, `Analysts upgrade ${u.name} on growth outlook`, `${u.name} stock slips as sector cools`];
+  return [0, 1, 2].map((k) => ({ title: lines[(i + k) % lines.length], t: now - (k * 7 + i % 5) * 3600e3, source: 'Demo News', link: '' }));
+}
+
 // Day Trade Desk: train the AI on every stock's history, then score the next session.
 let model = null;
 const clock = nyClock();
@@ -184,6 +258,13 @@ const clock = nyClock();
     }));
   }
   const desk = buildDeskData(stocks.map((u) => ({ ...u, candles: loaded.get(u.symbol).candles, intraday: intraday.get(u.symbol) || null })), benchmark, model, clock, smart);
+  // For the loss guards: recent news (score, risk flags, count) and days until the next earnings report.
+  for (const r of desk) {
+    const n = newsOut.bySymbol[r.symbol];
+    if (n) r.news = { s: n.score, r: n.risk, n: n.n, f: n.flags };
+    const next = loaded.get(r.symbol)?.fundamentals?.nextEarnings;
+    if (next) r.earningsIn = Math.round((next - Date.now()) / 864e5);
+  }
   const marketRec = (sym) => {
     const c = loaded.get(sym)?.candles;
     if (!c) return null;
@@ -197,7 +278,7 @@ const clock = nyClock();
     updated: manifest.updated,
     clock,
     model: model ? { trainedAt: model.trainedAt, samples: model.samples, testSamples: model.testSamples, testFrom: model.testFrom, features: model.features, big: bigInfo, up: upInfo } : null,
-    market: { spy: marketRec('SPY'), qqq: marketRec('QQQ') },
+    market: { spy: marketRec('SPY'), qqq: marketRec('QQQ'), mood: newsOut.mood },
     stocks: desk,
     // Sector ETFs aren't Desk picks, but AutoPilot may trade them if you allow ETFs.
     etfs: buildDeskData(etfs.map((u) => ({ ...u, candles: loaded.get(u.symbol).candles, intraday: intraday.get(u.symbol) || null })), benchmark, model, clock, smart),

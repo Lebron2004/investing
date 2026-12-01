@@ -18,6 +18,8 @@ import { fetchIntradayDays, demoIntradayDays, mergeDays, morningRecords } from '
 import { smartMoney } from './lib/sec.js';
 import { learnSettings } from './lib/learn.js';
 import { congressTrades, demoCongress } from './lib/congress.js';
+import { fetchNews } from './lib/news.js';
+import { summarizeNews, marketMood, scoreHeadline } from './public/js/lib/newsscore.js';
 
 const PORT = Number(process.env.PORT) || 3000;
 const DEMO_ONLY = process.env.DATA_SOURCE === 'demo';
@@ -214,6 +216,20 @@ async function handleApi(url, res) {
       return send(res, 200, await cached('congress', async () => demoCongress(syms, (s) => loaded.get(s)), 3600e3));
     }
     return send(res, 200, await cached('congress', () => congressTrades({ cacheDir: fileURLToPath(new URL('./.cache/congress', import.meta.url)), maxPdfs: 100 }), 6 * 3600e3));
+  }
+  if (p === '/api/news') {
+    return send(res, 200, await cached('news', async () => {
+      const stocks = UNIVERSE.filter((u) => u.sector !== 'ETF');
+      const raw = DEMO_ONLY ? { bySymbol: {}, market: [], trending: [], errors: ['Demo mode: no headlines.'] } : await fetchNews(stocks);
+      const bySymbol = Object.fromEntries(stocks.map((u) => [u.symbol, { ...summarizeNews(raw.bySymbol[u.symbol] || []), buzz: 1, trending: raw.trending.includes(u.symbol) }]));
+      return {
+        updated: new Date().toISOString(), source: DEMO_ONLY ? 'demo' : 'live',
+        mood: marketMood(raw.market.slice(0, 40)),
+        market: raw.market.slice(0, 20).map((h) => ({ ...h, score: scoreHeadline(h.title).score })),
+        trending: Object.entries(bySymbol).filter(([, x]) => x.trending).map(([symbol, x]) => ({ symbol, n: x.n, buzz: 1, score: x.score, yahoo: true })),
+        yahooTrending: raw.trending, bySymbol, model: { status: 'collecting', saved: 0, needed: 3000 }, errors: raw.errors.slice(0, 5),
+      };
+    }, 30 * 60e3));
   }
   if (p === '/api/smartmoney') return send(res, 200, await getSmart());
   if (p === '/api/learned') {

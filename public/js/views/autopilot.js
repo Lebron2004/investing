@@ -127,6 +127,12 @@ function drawRules(form, r, saved = '') {
         <label>Stocks to watch<input name="watch" type="number" min="1" max="12" value="${r.watch}"></label>
       </div>
     </fieldset>
+    <fieldset><legend>Loss guards</legend>
+      <p class="hint">Ways the bot avoids trades that are more likely to go wrong. No rule can promise zero losses, but these skip the riskiest days and stocks.</p>
+      <label class="check"><input type="checkbox" name="newsGuard" ${r.newsGuard ? 'checked' : ''}> <span><strong>News guard:</strong> skip stocks with risky headlines in the last 2 days (lawsuits, investigations, downgrades, guidance cuts, stock offerings, recalls, CEO exits) or mostly bad news. Reads Yahoo Finance, Google News (Reuters, Bloomberg, Barron's, MarketWatch…) and, with your Finnhub key, fresh headlines each morning.</span></label>
+      <label class="check"><input type="checkbox" name="earningsGuard" ${r.earningsGuard ? 'checked' : ''}> <span><strong>Earnings guard:</strong> skip stocks reporting earnings today or tomorrow. A surprise can jump the price past any stop.</span></label>
+      <label class="check"><input type="checkbox" name="moodGuard" ${r.moodGuard ? 'checked' : ''}> <span><strong>Market-mood guard:</strong> half-size trades when the market is nervous, and no trades when it's fearful (high VIX "fear gauge", a big S&amp;P drop, or headlines full of recession, rate and selloff fears). <a href="#/news">See today's mood</a>.</span></label>
+    </fieldset>
     <fieldset><legend>Big-investor playbook</legend>
       <p class="hint">Rules from famous traders and investors. Each one you tick narrows which stocks the bot may trade. Not sure which help? <strong>Train</strong> below tests every one on past days.</p>
       <div class="tips-list">${TIPS.map((t) => `<label class="tip-check"><input type="checkbox" name="tip" value="${t.key}" ${r.tips.includes(t.key) ? 'checked' : ''}><span><strong>${esc(t.title)}</strong> <span class="muted">(${esc(t.who)})</span><span class="hint">${esc(t.idea)}</span></span></label>`).join('')}</div>
@@ -169,6 +175,7 @@ function readRules(form) {
     orMinutes: n('orMinutes'), lastEntryMin: n('lastEntryMin'), flatMin: n('flatMin'), targetR: n('targetR'), breakevenR: n('breakevenR'),
     marketFilter: f.get('marketFilter') === 'on',
     tips: f.getAll('tip'), autoLearn: f.get('autoLearn') === 'on',
+    newsGuard: f.get('newsGuard') === 'on', earningsGuard: f.get('earningsGuard') === 'on', moodGuard: f.get('moodGuard') === 'on',
   };
 }
 
@@ -191,6 +198,7 @@ function drawStatus(el, st) {
       <div class="ap-switch ${st.enabled ? 'on' : ''}">
         <span class="dot"></span><strong>${st.enabled ? 'AutoPilot is ON' : 'AutoPilot is OFF'}</strong>
         <span class="phase phase-${clock.phase}">${PHASES[clock.phase]}</span>
+        ${s?.mood ? `<a class="mood mood-${s.mood}" href="#/news">Market mood: ${s.mood}</a>` : ''}
       </div>
       <div class="ap-buttons">
         ${st.enabled ? `${s && !s.done && !s.halted ? '<button class="btn ghost small-btn" data-act="today" type="button">Stop for today</button>' : ''}<button class="btn danger small-btn" data-act="stop" type="button">■ Turn off</button>`

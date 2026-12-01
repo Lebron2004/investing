@@ -24,6 +24,10 @@ and the bot reminds you on your phone. Everything else is automatic.
   (your setting). Nothing is held overnight.
 - After the daily loss limit, or any error talking to Schwab, it **stops opening new trades**
   for the day.
+- **Loss guards** (on by default, set on the AutoPilot page):
+  - It skips stocks with risky news in the last 2 days: lawsuits, downgrades, guidance cuts, stock offerings and similar.
+  - It skips stocks reporting earnings today or tomorrow.
+  - It trades half size when the market is nervous, and sits out when it's fearful.
 - **Dry run first.** Out of the box it uses real Schwab prices but sends **no orders**. You switch
   to real orders yourself with `golive`.
 

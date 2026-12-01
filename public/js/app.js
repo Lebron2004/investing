@@ -16,6 +16,7 @@ import { renderAutopilot } from './views/autopilot.js';
 import { renderInvestors } from './views/investors.js';
 import { renderCopy } from './views/copy.js';
 import { renderCrypto } from './views/crypto.js';
+import { renderNews } from './views/news.js';
 import { initCrypto } from './cryptorunner.js';
 import { initBot } from './bot.js';
 import { registerServiceWorker } from './install.js';
@@ -44,6 +45,7 @@ const routes = [
   [/^\/investors$/, 'ideas', () => renderInvestors(app)],
   [/^\/copy$/, 'ideas', () => renderCopy(app)],
   [/^\/crypto$/, 'autopilot', () => renderCrypto(app)],
+  [/^\/news$/, 'news', () => renderNews(app)],
   [/^\/tools$/, 'tools', (m, q) => renderTools(app, q)],
   [/^\/class$/, 'academy', (m, q) => renderClass(app, q)],
   [/^\/academy$/, 'academy', () => renderAcademy(app)],
