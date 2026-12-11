@@ -318,3 +318,14 @@ test('if the exact opening range is unavailable, the bot says why (once)', async
   const why = ctx.logs.filter((t) => /Couldn't get the exact opening range for ABC \(Schwab GET .*400/.test(t));
   assert.equal(why.length, 1, 'explained once');
 });
+
+test('the Schwab bot always buys whole shares', async () => {
+  const ctx = setup('live', { fractional: true });
+  await at(ctx, '09:35');
+  assert.equal(ctx.state.today.rules.fractional, false);
+  assert.ok(ctx.logs.some((t) => /always buys whole shares/.test(t)));
+  await at(ctx, '10:01', { c: 20.1 });
+  await at(ctx, '10:02', { c: 20.25 });
+  const qty = ctx.api.sent[0].orderLegCollection[0].quantity;
+  assert.ok(Number.isInteger(qty) && qty > 0, `qty ${qty}`);
+});

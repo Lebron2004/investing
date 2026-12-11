@@ -155,6 +155,9 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
       }
       dayRules = sizeForAccount(dayRules, st.account.cash);
     }
+    // Whole shares only: Schwab's fractional shares can't carry a stop-loss or bracket order.
+    if (dayRules.fractional) say('Your rules allow fractional shares, but the Schwab bot always buys whole shares (Schwab can\'t attach a stop-loss to a partial share).');
+    dayRules.fractional = false;
     const { watch, newsSkips } = pickWatchlist(recs, dayRules, st.account);
     st.today = newDay(clock.day, watch, dayRules, st.account, { broker: true, mood: data.market?.mood, guarded: newsSkips });
     if (data.market?.mood && dayRules.moodGuard && data.market.mood.level !== 'calm') say(`Market mood: ${data.market.mood.level}. ${data.market.mood.level === 'fearful' ? 'Sitting out today.' : data.market.mood.level === 'nervous' ? 'Half-size trades today.' : ''}`);
