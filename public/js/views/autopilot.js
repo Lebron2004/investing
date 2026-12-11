@@ -17,7 +17,7 @@ export async function renderAutopilot(app) {
       <p><a class="btn ghost small-btn" href="#/crypto">🪙 Crypto AutoPilot (24/7) →</a></p>
       <p class="lede">A day-trading bot that follows <strong>your</strong> rules: how much money it may use today, how much it may lose, which markets it may trade and when. It trades a practice account with fake money, so you can watch how it behaves, test it on past days and train it before you trust any of its ideas with real money.</p>
     </section>
-    <div class="notice small"><strong>Paper only.</strong> AutoPilot never touches your real brokerage account: StockWise can't log in to Schwab or place orders there. If you like what it does, you can copy any of its setups into your own account with the <a href="#/order">Order Helper</a>, and you press the button yourself.</div>
+    <div class="notice small"><strong>This page is a practice bot.</strong> It trades fake money in your browser and never touches your real account. Your <strong>real Schwab bot</strong> runs separately on your computer: you start it with <em>Start AutoPilot</em> (or <code>node bot/schwab-bot.js run --today</code> in Terminal), and nothing here needs to be on for it. <a href="https://github.com/Lebron2004/investing/blob/claude/gallant-ritchie-fzr9xf/bot/README.md" target="_blank" rel="noopener">Schwab bot guide ↗</a></div>
     <section class="card ap-status" id="ap-status"></section>
     <div class="ap-grid">
       <form class="card form" id="ap-rules" autocomplete="off"></form>

@@ -89,6 +89,9 @@ input, select {
 input:focus, select:focus { outline: 2px solid color-mix(in srgb, var(--accent) 50%, transparent); outline-offset: 1px; }
 label { display: flex; flex-direction: column; gap: 4px; font-size: .9rem; font-weight: 500; }
 label.check { flex-direction: row; align-items: center; gap: 8px; font-weight: 400; }
+label.check input { flex: none; } /* long text must not squeeze the box */
+label.check:has(span) { align-items: flex-start; }
+label.check:has(span) input { margin-top: 3px; }
 .input-prefix, .input-suffix { display: flex; align-items: center; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 .input-prefix span, .input-suffix span { padding: 0 8px; color: var(--muted); }
 .input-prefix input, .input-suffix input { border: 0; flex: 1; width: 100%; background: transparent; }
