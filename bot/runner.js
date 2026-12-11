@@ -67,6 +67,13 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
     const m = clock.minutes;
     const syms = Object.keys(s.watch);
     const quotes = await api.quotes([...syms, 'SPY']);
+    // Schwab marks each quote real-time or delayed. Trading on delayed prices would be a mistake,
+    // so say so once a day.
+    const delayed = Object.entries(quotes).filter(([, q]) => q.realtime === false).map(([sym]) => sym);
+    if (delayed.length && s.delayedWarned !== true) {
+      s.delayedWarned = true;
+      say(`⚠ Schwab is sending DELAYED prices for ${delayed.join(', ')}. Breakouts and stops would be judged late. In the Schwab app or thinkorswim, check that your market-data agreements are accepted (and real-time quotes are on), then restart the bot.`, { push: true });
+    }
     const fresh = (q) => q && q.c > 0 && now() - q.t * 1000 < 10 * 60e3;
     if (fresh(quotes.SPY)) setMarket(s, { open: quotes.SPY.o, last: quotes.SPY.c });
     const orEnd = OPEN_MIN + s.rules.orMinutes;

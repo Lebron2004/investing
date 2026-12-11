@@ -297,3 +297,13 @@ test('restarting mid-day starts the day fresh if nothing was traded yet', async 
   const third = createRunner({ api: ctx.api, accountHash: 'H', mode: 'live', state: again.state, save: () => {}, getSiteData: async () => site, rules: { autoSize: true }, now: () => et('10:05') });
   assert.equal(third.state.today.trades, 1);
 });
+
+test('warns once if Schwab sends delayed prices', async () => {
+  const ctx = setup('live');
+  const orig = ctx.api.quotes.bind(ctx.api);
+  ctx.api.quotes = async (syms) => Object.fromEntries(Object.entries(await orig(syms)).map(([k, q]) => [k, { ...q, realtime: false }]));
+  await at(ctx, '09:35');
+  await at(ctx, '09:40');
+  await at(ctx, '09:45');
+  assert.equal(ctx.msgs.filter((m) => /DELAYED prices/.test(m)).length, 1);
+});

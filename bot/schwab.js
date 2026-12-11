@@ -179,7 +179,7 @@ export class Schwab {
     const out = {};
     for (const [sym, v] of Object.entries(json || {})) {
       const q = v?.quote;
-      if (q?.lastPrice > 0) out[sym] = { c: q.lastPrice, o: q.openPrice, h: q.highPrice, l: q.lowPrice, pc: q.closePrice, t: Math.floor((q.tradeTime || q.quoteTime || Date.now()) / 1000) };
+      if (q?.lastPrice > 0) out[sym] = { c: q.lastPrice, o: q.openPrice, h: q.highPrice, l: q.lowPrice, pc: q.closePrice, t: Math.floor((q.tradeTime || q.quoteTime || Date.now()) / 1000), realtime: v.realtime ?? null };
     }
     return out;
   }
