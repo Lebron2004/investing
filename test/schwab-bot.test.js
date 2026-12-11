@@ -278,3 +278,22 @@ test('margin account: past day trades no longer block the bot, and sale money is
   await at(strict, '10:02', { c: 20.25 });
   assert.equal(strict.api.sent.length, 0);
 });
+
+test('restarting mid-day starts the day fresh if nothing was traded yet', async () => {
+  const ctx = setup('live', { autoSize: true });
+  await at(ctx, '09:35');
+  ctx.state.today.rules.pdt = true; // a day saved by an older version
+  ctx.state.today.pdtUsed = 12;
+  const again = createRunner({
+    api: ctx.api, accountHash: 'H', mode: 'live', state: ctx.state, save: () => {}, getSiteData: async () => site, log: () => {},
+    rules: { startCash: 100, budget: 100, autoSize: true, marketFilter: true }, now: () => et('10:01'),
+  });
+  assert.equal(again.state.today, null, 'old day dropped');
+  ctx.clock.set('10:01');
+  await again.tick();
+  assert.equal(again.state.today.rules.pdt, false, 'current rules apply');
+  // But a day with a trade in it is kept.
+  again.state.today.trades = 1;
+  const third = createRunner({ api: ctx.api, accountHash: 'H', mode: 'live', state: again.state, save: () => {}, getSiteData: async () => site, rules: { autoSize: true }, now: () => et('10:05') });
+  assert.equal(third.state.today.trades, 1);
+});

@@ -32,6 +32,13 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
   const live = mode === 'live';
   const rules = normalizeRules(rulesIn);
   state.account ??= newBotAccount(rules);
+  // Restarted during the day (e.g. after an update): if the bot hasn't traded yet today, start the
+  // day fresh so the current rules and code apply. If it already traded, keep the day as it is.
+  {
+    const t0 = nyClock(new Date(now()));
+    const d = state.today;
+    if (d?.day === t0.day && !d.done && !d.positions?.length && !d.trades) state.today = null;
+  }
   const st = state;
   const say = (text, { push = false } = {}) => { log(text); if (push) notify(text); };
 

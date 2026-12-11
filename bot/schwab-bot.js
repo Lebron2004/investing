@@ -253,7 +253,7 @@ async function run(args = []) {
   for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {}); // no window to print to
 
   let lastDay = null, loginWarned = null, ntfySince = Math.floor(Date.now() / 1000);
-  let hiccups = 0, lastBeat = Date.now();
+  let hiccups = 0, lastBeat = 0; // 0: show what it's doing right after starting
   for (;;) {
     const clock = nyClock();
     if (clock.day !== lastDay) {
