@@ -3,7 +3,7 @@
 // your Schwab account by your AutoPilot rules. Setup guide: bot/README.md
 //
 //   node bot/schwab-bot.js setup      one time: your Schwab app key/secret and phone notifications
-//   node bot/schwab-bot.js login      log in to Schwab (needed once a week, Schwab's rule)
+//   node bot/schwab-bot.js login      log in to Schwab (needed once a week, Schwab's rule; Start AutoPilot asks when it's due)
 //   node bot/schwab-bot.js check      test the connection (add --test-order to test placing an order)
 //   node bot/schwab-bot.js run        start the bot (dry run until you switch to live)
 //   node bot/schwab-bot.js run --today   trade today only, then stop after the close (what the
@@ -128,9 +128,17 @@ Next steps:
   3. Each morning: double-click "Start AutoPilot" in the bot folder (or: node bot/schwab-bot.js run --today)`);
 }
 
-async function login() {
+async function login(args = []) {
   const c = await config();
   const api = client(c);
+  // --if-needed (what Start AutoPilot uses): only ask when the weekly login is gone or runs out within a day,
+  // so it never expires in the middle of a trading day.
+  if (args.includes('--if-needed')) {
+    await api.loadTokens();
+    const left = api.daysLeft();
+    if (left >= 1) { console.log(`Schwab login: OK (${left.toFixed(1)} days left).`); return; }
+    console.log(left > 0 ? `\nYour weekly Schwab login runs out in ${(left * 24).toFixed(0)} hours. Log in again now (takes a minute):` : '\nTime for your weekly Schwab login (Schwab requires it every 7 days):');
+  }
   console.log(`
 1. Open this link and log in with your normal Schwab username and password:
 
@@ -313,7 +321,7 @@ async function run(args = []) {
 }
 
 const [cmd = 'help', ...args] = process.argv.slice(2);
-const commands = { setup, login, check: () => check(args), run: () => run(args), golive: () => setMode('live'), dryrun: () => setMode('dry-run'), status, stop: stopNow };
+const commands = { setup, login: () => login(args), check: () => check(args), run: () => run(args), golive: () => setMode('live'), dryrun: () => setMode('dry-run'), status, stop: stopNow };
 if (!commands[cmd]) {
   console.log((await readFile(fileURLToPath(import.meta.url), 'utf8')).split('\n').slice(1, 15).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
 } else {

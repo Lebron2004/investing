@@ -7,8 +7,8 @@ other order.
 
 It uses the same AutoPilot "brain" as the website (the one you can **Test** and **Train** there).
 
-**What you'll still have to do:** log in to Schwab once a week. Schwab makes every app do this,
-and the bot reminds you on your phone. Everything else is automatic.
+**What you'll still have to do:** log in to Schwab once a week. Schwab makes every app do this.
+On the morning it's due, Start AutoPilot shows the login link before it starts. Everything else is automatic.
 
 ---
 
@@ -72,10 +72,11 @@ so it won't fill, and cancels it right away. That proves orders work.
    - The first time, macOS may say it can't verify the file. Right-click it → **Open** → **Open**.
 3. A Terminal window opens. Leave it open. The bot:
    1. updates itself,
-   2. waits for 9:30am New York time,
-   3. trades,
-   4. sells everything by 3:55pm,
-   5. stops by itself after the close.
+   2. asks you to log in to Schwab, but only once a week, when it's due,
+   3. waits for 9:30am New York time,
+   4. trades,
+   5. sells everything by 3:55pm,
+   6. stops by itself after the close.
 4. Keep the Mac **plugged in with the lid open**. The window stops it from sleeping on its own.
 
 **7. Going live.** It starts in **dry-run** mode: real Schwab prices and your real cash amount,
@@ -279,9 +280,11 @@ You can also always close a position yourself in thinkorswim. The bot notices an
 
 ## The weekly login
 
-Schwab's login lasts **7 days**. Your phone gets a reminder about a day before it runs out.
+Schwab's login lasts **7 days**. When you double-click Start AutoPilot and the login has less than a
+day left, it shows the login link first: log in, paste the address, and the bot starts as usual.
+That way it never runs out in the middle of a trading day.
 
-To renew, open a second terminal in the folder and run `node bot/schwab-bot.js login`. The running
+To renew at another time, open a second terminal in the folder and run `node bot/schwab-bot.js login`. The running
 bot picks up the new login by itself. If the login runs out, the bot pauses safely. Orders already
 at Schwab, including your stops, stay in place.
 

@@ -15,8 +15,10 @@ if ! command -v node >/dev/null 2>&1; then
 fi
 if [ ! -f bot/config.json ]; then
   echo "First run: let's set it up."
-  node bot/schwab-bot.js setup && node bot/schwab-bot.js login || { read -r -p "Press Enter to close."; exit 1; }
+  node bot/schwab-bot.js setup || { read -r -p "Press Enter to close."; exit 1; }
 fi
+# Schwab needs a fresh login every 7 days: this only asks when it's due.
+node bot/schwab-bot.js login --if-needed || { read -r -p "Press Enter to close."; exit 1; }
 # caffeinate keeps the Mac from sleeping while the bot runs (the screen can still turn off).
 caffeinate -i node bot/schwab-bot.js run --today
 echo
