@@ -257,13 +257,24 @@ test('network hiccups: reading is retried, placing an order is never retried bli
   assert.equal(calls, 1, 'an order is sent at most once');
 });
 
-test('a margin account over the day-trade limit is explained, and no trades are opened', async () => {
-  const ctx = setup('live');
-  ctx.api.account = async () => ({ type: 'MARGIN', roundTrips: 12, currentBalances: { cashAvailableForTrading: 102, liquidationValue: 102 }, positions: [] });
+test('margin account: past day trades no longer block the bot, and sale money is reusable', async () => {
+  const margin = async () => ({ type: 'MARGIN', roundTrips: 12, currentBalances: { cashAvailableForTrading: 102, liquidationValue: 102 }, positions: [] });
+  const ctx = setup('live', { autoSize: true });
+  ctx.api.account = margin;
   await at(ctx, '09:35');
-  assert.ok(ctx.msgs.some((m) => /Day-trade limit: Schwab shows 12 day trades/.test(m)));
+  assert.equal(ctx.state.today.rules.pdt, false);
+  assert.equal(ctx.state.today.rules.cashAccount, false, 'margin: money from a sale can be used again');
+  assert.ok(!ctx.msgs.some((m) => /day trades in the last 5/.test(m)));
   await at(ctx, '10:01', { c: 20.1 });
   await at(ctx, '10:02', { c: 20.25 });
-  assert.equal(ctx.api.sent.length, 0);
-  assert.match(ctx.state.today.log.at(-1).text, /Pattern-day-trader/);
+  assert.equal(ctx.api.sent.length, 1, 'it buys');
+
+  // Only if you turn the old limit on yourself does Schwab's count stop it.
+  const strict = setup('live', { pdt: true });
+  strict.api.account = margin;
+  await at(strict, '09:35');
+  assert.ok(strict.msgs.some((m) => /limit is on, and Schwab shows 12 day trades/.test(m)));
+  await at(strict, '10:01', { c: 20.1 });
+  await at(strict, '10:02', { c: 20.25 });
+  assert.equal(strict.api.sent.length, 0);
 });

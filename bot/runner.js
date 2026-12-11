@@ -119,15 +119,17 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
       const b = a?.currentBalances || {};
       const cash = b.cashAvailableForTrading ?? b.availableFunds ?? b.cashBalance ?? 0;
       st.account.cash = r2(cash);
-      const bigMargin = a?.type === 'MARGIN' && (b.liquidationValue ?? 0) >= 25000;
-      if (a?.type === 'MARGIN' && !bigMargin) pdtUsed = a.roundTrips ?? null;
-      if (a?.type === 'MARGIN' && !bigMargin && (pdtUsed >= 3 || a.isDayTrader)) {
-        say(`⚠ Day-trade limit: Schwab shows ${pdtUsed ?? 'several'} day trades in the last 5 business days on this margin account${a.isDayTrader ? ', and has flagged it as a pattern day trader' : ''}. `
-          + 'The pattern-day-trader rule (margin accounts under $25,000) allows 3, so the bot won\'t open new trades until that count drops below 3. '
-          + 'Options: wait a few business days, or ask Schwab to switch the account to a cash account (no day-trade limit, but money from a sale settles the next business day).', { push: true });
-      }
-      dayRules = sizeForAccount(dayRules, cash, { pdtExempt: bigMargin });
+      dayRules = sizeForAccount(dayRules, cash);
+      // Cash accounts: money from a sale settles the next business day, so each dollar is used once
+      // a day. Margin accounts can reuse it right away (the bot still never borrows: it only uses
+      // the cash Schwab shows as available to trade).
       if (a?.type === 'CASH') dayRules.cashAccount = true;
+      if (a?.type === 'MARGIN') dayRules.cashAccount = false;
+      // Only if you turned the old 3-in-5-days limit on yourself: count Schwab's day trades too.
+      if (dayRules.pdt) {
+        pdtUsed = a?.roundTrips ?? null;
+        if (pdtUsed >= 3) say(`Your 3-day-trades-in-5-days limit is on, and Schwab shows ${pdtUsed} day trades in the last 5 business days, so the bot won't open new trades today. Turn the limit off in your rules if your broker doesn't require it.`, { push: true });
+      }
       if (cash < 1) say(`Schwab shows $${cash.toFixed(2)} available to trade, so the bot will sit out today.`, { push: true });
     } else {
       // Dry run with "let the bot decide": practice with the same amount that's really in the account.

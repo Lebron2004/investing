@@ -46,7 +46,7 @@ export async function renderAutopilot(app) {
         <li>Never spends more than today's budget, and never more cash than the account has. Long only: no shorting, no options, no margin.</li>
         <li>Sizes every trade so the loss at the stop is no more than your risk per trade <em>and</em> what's left of your daily loss limit. It stops for the day when the limit is hit. (A price that jumps straight through a stop can still lose a bit more. That happens in real trading too.)</li>
         <li>Trades only the sectors or symbols you allow, inside your price range, during your hours, and no more trades or positions than you set.</li>
-        <li>Optional pattern-day-trader rule (3 day trades per 5 business days) and cash-account rule (each dollar used once a day, because unsettled cash can't be reused).</li>
+        <li>Optional 3-day-trades-per-5-days limit (the old pattern-day-trader rule, off by default: Schwab no longer applies it) and cash-account rule (each dollar used once a day, because unsettled cash can't be reused).</li>
       </ul>
       <p class="small muted">Honest expectations: day trading is hard, and most people who do it lose money. The AI is decent at spotting stocks that will <em>move</em>, not which <em>direction</em>. That's why every trade waits for a breakout and has a stop. Judge the bot by weeks of paper results, not one good day.</p>
     </section>`;
@@ -115,7 +115,7 @@ function drawRules(form, r, saved = '') {
         <label>Positions at once<input name="maxOpen" type="number" min="1" max="5" value="${r.maxOpen}"></label>
       </div>
       <label class="check"><input type="checkbox" name="cashAccount" ${r.cashAccount ? 'checked' : ''}> Cash account: use each dollar only once a day (money from a sale isn't settled until the next business day)</label>
-      <label class="check"><input type="checkbox" name="pdt" ${r.pdt ? 'checked' : ''}> Pattern-day-trader rule: at most 3 day trades in 5 business days</label>
+      <label class="check"><input type="checkbox" name="pdt" ${r.pdt ? 'checked' : ''}> Limit to 3 day trades in 5 business days (the old pattern-day-trader rule; only if your broker still requires it)</label>
       <label class="check"><input type="checkbox" name="fractional" ${r.fractional ? 'checked' : ''}> Fractional shares</label>
     </fieldset>
     <fieldset><legend>Markets it may trade</legend>

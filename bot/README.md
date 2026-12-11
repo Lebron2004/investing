@@ -117,7 +117,10 @@ They're what keeps one bad day from wiping it out:
 **Account rules it follows:**
 - **Cash accounts:** money from a sale settles the next business day, so it uses each dollar once a
   day. With about $100 that's usually one trade a day.
-- **Margin accounts under $25,000:** it follows the 3-day-trades-in-5-days rule.
+- **Margin accounts:** money from a sale can be used again right away (the bot still never borrows;
+  it only uses the cash Schwab shows as available to trade). The old pattern-day-trader limit (3 day
+  trades in 5 days under $25,000) no longer applies at Schwab, so the bot doesn't limit day trades.
+  If a broker ever rejects an order for a rule like that, the bot reports it and moves on.
 
 Want to set your own limits instead? Set them on the website's AutoPilot page, press **Download rules
 for the Schwab bot**, and save the file as `bot/rules.json`.
@@ -289,7 +292,8 @@ at Schwab, including your stops, stay in place.
   live trades in thinkorswim.
 - **Cash accounts:** money from a sale settles the next business day. The bot uses each dollar only
   once per day, so with $100 it makes about one trade a day.
-- **Margin accounts under $25,000:** the bot counts day trades and stops at 3 in 5 business days.
+- **Day-trade limits:** the old pattern-day-trader rule (3 day trades in 5 days under $25,000) no longer
+  applies at Schwab, so it's off by default. You can turn it on in your rules if your broker requires it.
 - **Prices can jump straight through a stop.** For example, bad news can make a stock jump past your
   stop. When that happens, the loss can be bigger than planned. That's true for every trader.
 - The AI ranks which stocks are likely to *move*, not which direction. Day trading is risky, and most

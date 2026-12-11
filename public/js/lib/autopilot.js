@@ -30,7 +30,8 @@ export const DEFAULT_RULES = {
   maxDailyLoss: 5,     // stop trading for the day after losing this many dollars
   maxTrades: 2,        // buys per day
   maxOpen: 1,          // positions at the same time
-  pdt: true,           // at most 3 day trades in any 5 business days
+  pdt: false,          // optional: at most 3 day trades in 5 business days (the old pattern-day-trader rule;
+                       // Schwab no longer applies it, so it's off unless you turn it on)
   fractional: false,
   sectors: null,       // null = every sector; otherwise a list of sector names (and/or 'ETF')
   allow: [],           // if not empty: ONLY these symbols
@@ -121,8 +122,8 @@ export function applyLearned(rules, learned) {
 // Today's money rules. Normally: your budget (capped by the cash you have). With autoSize ("let the
 // bot decide"), it uses all the cash in the account, and the protections scale with it: about 2% of
 // the account at risk per trade, done for the day after about a 4% loss, more trades and positions
-// only for bigger accounts, and the pattern-day-trader limit only where it applies.
-export function sizeForAccount(rules, cash, { pdtExempt = false } = {}) {
+// only for bigger accounts. Day-trading limits are left to the broker (it rejects what isn't allowed).
+export function sizeForAccount(rules, cash) {
   const c = Math.max(0, Number(cash) || 0);
   if (!rules.autoSize) return { ...rules, budget: Math.min(rules.budget, c) };
   return {
@@ -132,7 +133,7 @@ export function sizeForAccount(rules, cash, { pdtExempt = false } = {}) {
     maxDailyLoss: Math.max(1, r2(c * 0.04)),
     maxTrades: c >= 25000 ? 4 : c >= 2000 ? 3 : 2,
     maxOpen: c >= 2000 ? 2 : 1,
-    pdt: !pdtExempt,
+    pdt: false, // the broker enforces whatever day-trading rules apply; a rejected order is reported
   };
 }
 
