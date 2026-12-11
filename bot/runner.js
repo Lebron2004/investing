@@ -11,7 +11,7 @@
 
 import { nyClock } from '../public/js/lib/daytrade.js';
 import {
-  normalizeRules, newBotAccount, pickWatchlist, newDay, step, endDay, setMarket, setOpeningRange,
+  normalizeRules, newBotAccount, pickWatchlist, fmtMin, newDay, step, endDay, setMarket, setOpeningRange,
   blockEntries, applyLearned, sizeForAccount, brokerFilled, brokerCancelled, brokerExit, triggerOf, OPEN_MIN,
 } from '../public/js/lib/autopilot.js';
 import { nyDayMinute } from '../lib/replay-data.js';
@@ -165,13 +165,21 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
 
   // The real opening range from Schwab's 5-minute bars (falls back to the day's high/low).
   async function exactOpeningRange(s, sym, orEnd, q) {
+    let why;
     try {
-      const bars = (await api.fiveMinuteBars(sym)).filter((b) => { const { day, m } = nyDayMinute(b.t); return day === s.day && m >= OPEN_MIN && m < orEnd; });
+      const all = await api.fiveMinuteBars(sym, { start: now() - 864e5, end: now() });
+      const bars = all.filter((b) => { const { day, m } = nyDayMinute(b.t); return day === s.day && m >= OPEN_MIN && m < orEnd; });
       if (bars.length >= Math.floor(s.rules.orMinutes / 5) - 1) {
         setOpeningRange(s, sym, Math.max(...bars.map((b) => b.high)), Math.min(...bars.map((b) => b.low)), { open: bars[0].open });
         return;
       }
-    } catch { /* fall through */ }
+      const last = all.at(-1) ? nyDayMinute(all.at(-1).t) : null;
+      why = `Schwab sent ${all.length} five-minute bars, ${bars.length} of them from today's first ${s.rules.orMinutes} minutes${last ? ` (latest: ${last.day} ${fmtMin(last.m)})` : ''}`;
+    } catch (err) {
+      why = err.message;
+    }
+    // Say why once a day, so a recurring problem can be fixed.
+    if (!s.orWarned) { s.orWarned = true; say(`Couldn't get the exact opening range for ${sym} (${why}). Using the day's high and low so far instead.`); }
     setOpeningRange(s, sym, q.h, q.l, { estimated: true });
   }
 

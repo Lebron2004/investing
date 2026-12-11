@@ -59,13 +59,13 @@ function setup(mode = 'live', rules = {}) {
   const clock = { set: (t) => { time = et(t); api.time = time; } };
   clock.set('09:35');
   const state = {};
-  const msgs = [];
+  const msgs = [], logs = [];
   const runner = createRunner({
-    api, accountHash: 'H', mode, state, save: () => {}, getSiteData: async () => site, notify: (t) => msgs.push(t), log: () => {},
+    api, accountHash: 'H', mode, state, save: () => {}, getSiteData: async () => site, notify: (t) => msgs.push(t), log: (t) => logs.push(t),
     rules: { startCash: 100, budget: 100, riskPct: 0.02, maxDailyLoss: 5, marketFilter: true, ...rules }, now: () => time,
   });
   api.q = { ABC: { c: 20, o: 19.9, h: 20.2, l: 19.8 }, SPY: { c: 500, o: 499, h: 501, l: 498 } };
-  return { api, clock, runner, state, msgs };
+  return { api, clock, runner, state, msgs, logs };
 }
 const at = async (ctx, t, quote) => { ctx.clock.set(t); if (quote) Object.assign(ctx.api.q.ABC, quote); await ctx.runner.tick(); };
 
@@ -306,4 +306,15 @@ test('warns once if Schwab sends delayed prices', async () => {
   await at(ctx, '09:40');
   await at(ctx, '09:45');
   assert.equal(ctx.msgs.filter((m) => /DELAYED prices/.test(m)).length, 1);
+});
+
+test('if the exact opening range is unavailable, the bot says why (once)', async () => {
+  const ctx = setup('live');
+  ctx.api.fiveMinuteBars = async () => { throw new Error('Schwab GET /marketdata/v1/pricehistory failed (400): bad request'); };
+  await at(ctx, '09:35');
+  await at(ctx, '10:01', { c: 20.1 });
+  await at(ctx, '10:02', { c: 20.1 });
+  assert.ok(ctx.state.today.watch.ABC.orEstimated);
+  const why = ctx.logs.filter((t) => /Couldn't get the exact opening range for ABC \(Schwab GET .*400/.test(t));
+  assert.equal(why.length, 1, 'explained once');
 });

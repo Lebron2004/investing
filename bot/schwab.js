@@ -183,8 +183,10 @@ export class Schwab {
     }
     return out;
   }
-  async fiveMinuteBars(symbol) {
-    const { json } = await this.request('GET', `/marketdata/v1/pricehistory?symbol=${encodeURIComponent(symbol)}&periodType=day&period=1&frequencyType=minute&frequency=5&needExtendedHoursData=false`);
+  // 5-minute bars, by default the last 24 hours (asking for an explicit window is more reliable
+  // than "period=1 day", which can return the previous session).
+  async fiveMinuteBars(symbol, { start = Date.now() - 864e5, end = Date.now() } = {}) {
+    const { json } = await this.request('GET', `/marketdata/v1/pricehistory?symbol=${encodeURIComponent(symbol)}&periodType=day&frequencyType=minute&frequency=5&startDate=${Math.floor(start)}&endDate=${Math.floor(end)}&needExtendedHoursData=false`);
     return (json?.candles || []).map((c) => ({ t: c.datetime, open: c.open, high: c.high, low: c.low, close: c.close }));
   }
   async marketOpenToday(day) {
