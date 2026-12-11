@@ -224,3 +224,16 @@ test('let the bot decide: live uses all Schwab cash; dry run practices with the 
   assert.equal(dry.state.today.rules.budget, 812.4);
   assert.equal(dry.api.sent.length, 0);
 });
+
+test('login accepts the redirect address however it was copied', async () => {
+  const { codeFrom } = await import('../bot/schwab.js');
+  const code = 'C0.b2F1dGgyLmJkYy5zY2h3YWIuY29t.e-4TLeE80BXDo5EPsu5cATKYQHn5Ot7yjEo9QAWCQpo@';
+  for (const pasted of [
+    'https://127.0.0.1/?code=C0.b2F1dGgyLmJkYy5zY2h3YWIuY29t.e-4TLeE80BXDo5EPsu5cATKYQHn5Ot7yjEo9QAWCQpo%40&session=abc',
+    '127.0.0.1/?code=C0.b2F1dGgyLmJkYy5zY2h3YWIuY29t.e-4TLeE80BXDo5EPsu5cATKYQHn5Ot7yjEo9QAWCQpo%40&session=abc',
+    '  "https://127.0.0.1/?code=C0.b2F1dGgyLmJkYy5zY2h3YWIuY29t.e-4TLeE80BXDo5EPsu5cATKYQHn5Ot7yjEo9QAWCQpo%40"  ',
+    'C0.b2F1dGgyLmJkYy5zY2h3YWIuY29t.e-4TLeE80BXDo5EPsu5cATKYQHn5Ot7yjEo9QAWCQpo%40',
+  ]) assert.equal(codeFrom(pasted), code, pasted);
+  assert.equal(codeFrom('https://127.0.0.1/'), null);
+  assert.equal(codeFrom(''), null);
+});

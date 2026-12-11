@@ -80,7 +80,7 @@ export class Schwab {
   // After logging in, Schwab sends the browser to https://127.0.0.1/?code=...&session=...
   // (the page won't load: that's expected). Paste that whole address here.
   async finishLogin(redirectedUrl) {
-    const code = new URL(redirectedUrl.trim()).searchParams.get('code');
+    const code = codeFrom(redirectedUrl);
     if (!code) throw new Error('That address has no ?code= in it. Copy the full address from the browser bar after logging in.');
     const t = await this.#token({ grant_type: 'authorization_code', code, redirect_uri: this.callbackUrl });
     await this.#saveTokens({ ...t, loggedInAt: Date.now() });
@@ -185,3 +185,17 @@ export class Schwab {
 }
 
 export class LoginNeeded extends Error {}
+
+// The one-time code from the address Schwab redirects to. Accepts the full address, one without
+// "https://" (some browsers drop it when copying), or just the code itself.
+export function codeFrom(pasted) {
+  const text = String(pasted || '').trim().replace(/^['"<]+|['">]+$/g, '');
+  if (!text) return null;
+  if (!/[?&]code=/.test(text)) return /^[A-Za-z0-9._~%@-]{20,}$/.test(text) ? decodeURIComponent(text) : null;
+  try {
+    return new URL(/^[a-z]+:\/\//i.test(text) ? text : `https://${text}`).searchParams.get('code');
+  } catch {
+    const m = text.match(/[?&]code=([^&\s]+)/);
+    return m ? decodeURIComponent(m[1]) : null;
+  }
+}
