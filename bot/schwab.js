@@ -136,11 +136,21 @@ export class Schwab {
 
   async request(method, path, body) {
     for (let attempt = 0; ; attempt++) {
-      const res = await this.fetch(`${API}${path}`, {
-        method,
-        headers: { Authorization: `Bearer ${await this.#accessToken()}`, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
-        body: body ? JSON.stringify(body) : undefined,
-      });
+      let res;
+      try {
+        res = await this.fetch(`${API}${path}`, {
+          method,
+          headers: { Authorization: `Bearer ${await this.#accessToken()}`, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+          body: body ? JSON.stringify(body) : undefined,
+          signal: AbortSignal.timeout(20000),
+        });
+      } catch (err) {
+        if (err instanceof LoginNeeded) throw err;
+        // Internet hiccup. Reading data or cancelling is safe to retry; placing an order is not
+        // (it may have gone through), so that's reported instead.
+        if (method !== 'POST' && attempt < 2) { await new Promise((r) => setTimeout(r, attempt ? 5000 : 2000)); continue; }
+        throw new NetworkError(`Couldn't reach Schwab (${netReason(err)}) while ${describe(method, path)}${method === 'POST' ? '. The order may or may not have been placed: check thinkorswim.' : '. Will try again.'}`);
+      }
       if (res.status === 401 && attempt === 0) { this.tokens.expiresAt = 0; continue; } // token revoked early: refresh once
       if (res.status === 429 && attempt < 3) { await new Promise((r) => setTimeout(r, 2000 * (attempt + 1))); continue; }
       const text = await res.text();
@@ -185,6 +195,23 @@ export class Schwab {
 }
 
 export class LoginNeeded extends Error {}
+export class NetworkError extends Error {}
+
+const netReason = (err) => {
+  const code = err?.cause?.code || err?.code || err?.name;
+  return { ENOTFOUND: 'no internet / DNS', ECONNRESET: 'connection reset', ETIMEDOUT: 'timed out', TimeoutError: 'timed out', ECONNREFUSED: 'connection refused', EAI_AGAIN: 'no internet / DNS', UND_ERR_CONNECT_TIMEOUT: 'timed out', UND_ERR_SOCKET: 'connection dropped' }[code] || code || err?.message || 'network error';
+};
+const describe = (method, path) => {
+  const p = path.split('?')[0];
+  if (p.includes('/quotes')) return 'getting prices';
+  if (p.includes('/pricehistory')) return 'getting 5-minute bars';
+  if (p.includes('/markets')) return 'checking market hours';
+  if (method === 'POST') return 'placing an order';
+  if (method === 'DELETE') return 'cancelling an order';
+  if (p.includes('/orders/')) return 'checking an order';
+  if (p.includes('/accounts')) return 'reading the account';
+  return `calling ${p}`;
+};
 
 // The one-time code from the address Schwab redirects to. Accepts the full address, one without
 // "https://" (some browsers drop it when copying), or just the code itself.

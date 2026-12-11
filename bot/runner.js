@@ -15,7 +15,7 @@ import {
   blockEntries, applyLearned, sizeForAccount, brokerFilled, brokerCancelled, brokerExit, triggerOf, OPEN_MIN,
 } from '../public/js/lib/autopilot.js';
 import { nyDayMinute } from '../lib/replay-data.js';
-import { bracketOrder, exitOco, marketSell, flattenOrder, fillPrice, isDone, LoginNeeded } from './schwab.js';
+import { bracketOrder, exitOco, marketSell, flattenOrder, fillPrice, isDone, LoginNeeded, NetworkError } from './schwab.js';
 
 const r2 = (n) => Math.round(n * 100) / 100;
 const ENTRY_TIMEOUT_MS = 90e3; // cancel a buy that hasn't filled in 90 seconds (the price ran away)
@@ -88,6 +88,8 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
         }
       } catch (err) {
         if (err instanceof LoginNeeded) throw err;
+        // A dropped connection while only checking an order: just try again next round.
+        if (err instanceof NetworkError && !/placing an order/.test(err.message)) { say(`⚠ ${pos.symbol}: ${err.message}`); continue; }
         say(`⚠ ${pos.symbol}: ${err.message}`, { push: true });
         blockEntries(s, m, `Stopped new trades after a problem talking to Schwab: ${err.message}`);
       }
@@ -119,6 +121,11 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
       st.account.cash = r2(cash);
       const bigMargin = a?.type === 'MARGIN' && (b.liquidationValue ?? 0) >= 25000;
       if (a?.type === 'MARGIN' && !bigMargin) pdtUsed = a.roundTrips ?? null;
+      if (a?.type === 'MARGIN' && !bigMargin && (pdtUsed >= 3 || a.isDayTrader)) {
+        say(`⚠ Day-trade limit: Schwab shows ${pdtUsed ?? 'several'} day trades in the last 5 business days on this margin account${a.isDayTrader ? ', and has flagged it as a pattern day trader' : ''}. `
+          + 'The pattern-day-trader rule (margin accounts under $25,000) allows 3, so the bot won\'t open new trades until that count drops below 3. '
+          + 'Options: wait a few business days, or ask Schwab to switch the account to a cash account (no day-trade limit, but money from a sale settles the next business day).', { push: true });
+      }
       dayRules = sizeForAccount(dayRules, cash, { pdtExempt: bigMargin });
       if (a?.type === 'CASH') dayRules.cashAccount = true;
       if (cash < 1) say(`Schwab shows $${cash.toFixed(2)} available to trade, so the bot will sit out today.`, { push: true });

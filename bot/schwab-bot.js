@@ -43,6 +43,19 @@ async function config() {
 }
 const client = (c) => new Schwab({ appKey: c.appKey, appSecret: c.appSecret, callbackUrl: c.callbackUrl, tokenFile: F.tokens });
 
+// One line on what the bot is doing (for the 30-minute updates).
+function statusLine(s, hiccups) {
+  const parts = [];
+  for (const p of s.positions) parts.push(`holding ${p.shares} ${p.symbol} at $${p.entry} (stop $${p.stop}, target $${p.target})`);
+  const waiting = Object.values(s.watch).filter((w) => w.status === 'waiting' && w.orDone && !s.positions.some((p) => p.symbol === w.symbol));
+  if (s.halted) parts.push(`no new trades: ${s.halted}`);
+  else if (s.rules.pdt && s.pdtUsed >= 3) parts.push('no new trades: day-trade limit (3 in 5 business days) reached');
+  else if (waiting.length) parts.push(`waiting for a breakout: ${waiting.map((w) => `${w.symbol} above $${(w.orHigh * 1.001 + 0.005).toFixed(2)} (now $${w.last ?? '?'})`).join(', ')}`);
+  else if (!s.positions.length) parts.push('nothing left to watch today');
+  const pl = s.realized ? ` · today ${s.realized >= 0 ? '+' : '−'}$${Math.abs(s.realized).toFixed(2)}` : '';
+  return `Still running: ${parts.join('; ')}${pl}${hiccups ? ` · ${hiccups} connection hiccup${hiccups === 1 ? '' : 's'} (retried)` : ''}.`;
+}
+
 async function rules() {
   const r = await readJson(F.rules);
   // No rules file: let the bot decide (all available cash, automatic protections).
@@ -240,6 +253,7 @@ async function run(args = []) {
   for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {}); // no window to print to
 
   let lastDay = null, loginWarned = null, ntfySince = Math.floor(Date.now() / 1000);
+  let hiccups = 0, lastBeat = Date.now();
   for (;;) {
     const clock = nyClock();
     if (clock.day !== lastDay) {
@@ -271,7 +285,15 @@ async function run(args = []) {
         await api.loadTokens(); // pick up a login done in another window
         continue;
       }
-      await logger(`⚠ ${err.message}`);
+      hiccups++;
+      if (hiccups === 1 || hiccups % 20 === 0) await logger(`⚠ ${err.message}${hiccups > 1 ? ` (${hiccups} so far; it keeps retrying every 15 seconds)` : ''}`);
+    }
+    // Every 30 minutes while the market is open: a short "still running" update.
+    if (clock.open && Date.now() - lastBeat >= 30 * 60e3) {
+      lastBeat = Date.now();
+      const s = runner.state.today;
+      if (s && !s.done) await logger(statusLine(s, hiccups));
+      hiccups = 0;
     }
     // "Today only": stop once today's session is over (or there isn't one).
     if (todayOnly) {

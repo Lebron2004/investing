@@ -237,3 +237,33 @@ test('login accepts the redirect address however it was copied', async () => {
   assert.equal(codeFrom('https://127.0.0.1/'), null);
   assert.equal(codeFrom(''), null);
 });
+
+test('network hiccups: reading is retried, placing an order is never retried blindly', async () => {
+  const { mkdtemp, writeFile } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const tokenFile = `${await mkdtemp(`${tmpdir()}/sw-`)}/t.json`;
+  await writeFile(tokenFile, JSON.stringify({ access_token: 'A', refresh_token: 'R', expiresAt: Date.now() + 3600e3, loggedInAt: Date.now() }));
+  let calls = 0;
+  const flaky = async (url, opts) => {
+    calls++;
+    if (calls === 1 || opts.method === 'POST') throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } });
+    return new Response(JSON.stringify({ SPY: { quote: { lastPrice: 500, tradeTime: Date.now() } } }), { status: 200 });
+  };
+  const api = new Schwab({ appKey: 'K', appSecret: 'S', tokenFile, fetchImpl: flaky });
+  const q = await api.quotes(['SPY']);
+  assert.equal(q.SPY.c, 500, 'recovered after one retry');
+  calls = 0;
+  await assert.rejects(api.placeOrder('H', bracketOrder({ symbol: 'F', shares: 1, limit: 10, stop: 9.5, target: 11 })), /placing an order.*check thinkorswim/);
+  assert.equal(calls, 1, 'an order is sent at most once');
+});
+
+test('a margin account over the day-trade limit is explained, and no trades are opened', async () => {
+  const ctx = setup('live');
+  ctx.api.account = async () => ({ type: 'MARGIN', roundTrips: 12, currentBalances: { cashAvailableForTrading: 102, liquidationValue: 102 }, positions: [] });
+  await at(ctx, '09:35');
+  assert.ok(ctx.msgs.some((m) => /Day-trade limit: Schwab shows 12 day trades/.test(m)));
+  await at(ctx, '10:01', { c: 20.1 });
+  await at(ctx, '10:02', { c: 20.25 });
+  assert.equal(ctx.api.sent.length, 0);
+  assert.match(ctx.state.today.log.at(-1).text, /Pattern-day-trader/);
+});
