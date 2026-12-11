@@ -6,7 +6,7 @@ import { getDeskData, getLearned, liveQuotes, finnhubNews, settings, store } fro
 import { nyClock } from './lib/daytrade.js';
 import {
   normalizeRules, newBotAccount, pickWatchlist, newDay, step, endDay, setMarket,
-  setOpeningRange, haltDay, rebuildWatch, applyLearned, restoreBotState, OPEN_MIN,
+  setOpeningRange, haltDay, rebuildWatch, applyLearned, restoreBotState, sizeForAccount, OPEN_MIN,
 } from './lib/autopilot.js';
 
 const KEY = 'autopilot';
@@ -128,7 +128,7 @@ async function runTick() {
     if (!st.today) {
       const learned = st.rules.autoLearn ? await getLearned().catch(() => null) : null;
       const { rules: learnedRules, note } = applyLearned(st.rules, learned);
-      const dayRules = { ...learnedRules, budget: Math.min(st.rules.budget, st.account.cash) };
+      const dayRules = sizeForAccount(learnedRules, st.account.cash);
       // Fresher news for the likely candidates, straight from Finnhub (the site's news is a few hours old).
       if (dayRules.newsGuard && settings().finnhubKey) {
         const likely = pickWatchlist(recs, { ...dayRules, newsGuard: false, watch: dayRules.watch + 6 }, st.account).watch;

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeRules, pickWatchlist, newDay, step, endDay, newBotAccount, replay, tune, dayTradesInWindow, businessDaysBack, haltDay, ruleWarnings, restoreBotState } from '../public/js/lib/autopilot.js';
+import { normalizeRules, pickWatchlist, newDay, step, endDay, newBotAccount, replay, tune, dayTradesInWindow, businessDaysBack, haltDay, ruleWarnings, restoreBotState, sizeForAccount } from '../public/js/lib/autopilot.js';
 import { demoIntradayDay } from '../lib/demo-intraday.js';
 
 const rec = (symbol, extra = {}) => ({ symbol, sector: 'Technology', prevClose: 20, atr: 0.8, pBig: 0.5, dollarVol: 1e9, ...extra });
@@ -197,4 +197,15 @@ test('settings saved by an older version load instead of crashing', () => {
   assert.equal(restoreBotState({ ...old, today: { day: 5 } }).today, null);
   assert.equal(restoreBotState(null).account.cash, 100);
   assert.equal(restoreBotState({ rules: 'nonsense', account: 7 }).rules.budget, 100);
+});
+
+test('"let the bot decide" sizes from the whole account and scales the protections', () => {
+  const base = normalizeRules({ autoSize: true, budget: 50 });
+  const small = sizeForAccount(base, 100);
+  assert.deepEqual([small.budget, small.riskPct, small.maxDailyLoss, small.maxTrades, small.maxOpen, small.pdt], [100, 0.02, 4, 2, 1, true]);
+  const big = sizeForAccount(base, 30000, { pdtExempt: true });
+  assert.deepEqual([big.budget, big.maxDailyLoss, big.maxTrades, big.maxOpen, big.pdt], [30000, 1200, 4, 2, false]);
+  assert.equal(sizeForAccount(base, 0.5).maxDailyLoss, 1, 'never below $1');
+  const manual = sizeForAccount(normalizeRules({ startCash: 500, budget: 200 }), 120);
+  assert.equal(manual.budget, 120, 'without autoSize: your budget, capped by the cash');
 });

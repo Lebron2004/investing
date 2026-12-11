@@ -6,6 +6,8 @@
 //   node bot/schwab-bot.js login      log in to Schwab (needed once a week, Schwab's rule)
 //   node bot/schwab-bot.js check      test the connection (add --test-order to test placing an order)
 //   node bot/schwab-bot.js run        start the bot (dry run until you switch to live)
+//   node bot/schwab-bot.js run --today   trade today only, then stop after the close (what the
+//                                     "Start AutoPilot" double-click file does)
 //   node bot/schwab-bot.js golive     switch from dry run to real orders
 //   node bot/schwab-bot.js dryrun     switch back to dry run
 //   node bot/schwab-bot.js status     what the bot did today
@@ -43,9 +45,14 @@ const client = (c) => new Schwab({ appKey: c.appKey, appSecret: c.appSecret, cal
 
 async function rules() {
   const r = await readJson(F.rules);
-  if (!r) console.log('No bot/rules.json found, so the default rules are used ($100 budget, $5 daily loss limit). Download yours from the AutoPilot page → "Download rules for the Schwab bot".');
+  // No rules file: let the bot decide (all available cash, automatic protections).
+  if (!r) return normalizeRules({ ...DEFAULT_RULES, autoSize: true, autoLearn: true });
   return normalizeRules({ ...DEFAULT_RULES, ...(r?.rules ?? r ?? {}) });
 }
+
+const sizingText = (r) => (r.autoSize
+  ? 'The bot decides: it uses all the cash available in the account, with about 2% at risk per trade, a stop-loss on every buy, and a stop for the day after about a 4% loss.'
+  : `Your rules: budget $${r.budget}, ${(r.riskPct * 100).toFixed(1)}% risk per trade, $${r.maxDailyLoss} daily loss limit, ${r.maxTrades} trades a day.`);
 
 async function accountHash(api, c) {
   const list = await api.accounts();
@@ -83,7 +90,27 @@ You need a Schwab developer app first (see bot/README.md, step 1). On developer.
   const ntfyTopic = (await ask(`ntfy topic${old.ntfyTopic ? ` (Enter to keep "${old.ntfyTopic}")` : ''}: `)) || old.ntfyTopic || '';
   const accountNumber = (await ask('Last 4 digits of the Schwab account to trade (Enter = your first account): ')) || old.accountNumber || '';
   await writeFile(F.config, JSON.stringify({ ...old, appKey, appSecret, ntfyTopic, accountNumber, mode: old.mode || 'dry-run' }, null, 2), { mode: 0o600 });
-  console.log('\nSaved bot/config.json (keep it private, it is never uploaded to GitHub). Next: node bot/schwab-bot.js login');
+  console.log('\nSaved bot/config.json (keep it private, it is never uploaded to GitHub).');
+
+  console.log(`
+How should the bot size its trades?
+  1) Let the bot decide (recommended). It uses all the cash in your account, and keeps automatic
+     protections that grow with the account: about 2% of it at risk per trade, a stop-loss on every
+     buy, done for the day after about a 4% loss, and everything sold by 3:55pm. Nothing to set.
+  2) Use the rules I set on the AutoPilot page (download them as bot/rules.json).`);
+  const choice = (await ask('Choose 1 or 2 [1]: ')) || '1';
+  if (choice.trim() !== '2') {
+    const replace = !(await exists(F.rules)) || /^y/i.test(await ask('Replace your existing bot/rules.json? [y/N]: '));
+    if (replace) {
+      await writeFile(F.rules, JSON.stringify({ savedFrom: 'setup: let the bot decide', rules: { ...DEFAULT_RULES, autoSize: true, autoLearn: true } }, null, 2));
+      console.log('Saved bot/rules.json: the bot decides, using the cash in your account.');
+    }
+  }
+  console.log(`
+Next steps:
+  1. node bot/schwab-bot.js login                 (log in to Schwab, once a week)
+  2. node bot/schwab-bot.js check --test-order    (makes sure everything works)
+  3. Each morning: double-click "Start AutoPilot" in the bot folder (or: node bot/schwab-bot.js run --today)`);
 }
 
 async function login() {
@@ -118,7 +145,8 @@ async function check(args) {
   console.log(`Market data: SPY $${q.SPY?.c ?? '?'}`);
   console.log(`Market open today: ${await api.marketOpenToday(nyClock().day)}`);
   const r = await rules();
-  console.log(`Rules: budget $${r.budget}, ${(r.riskPct * 100).toFixed(1)}% risk/trade, $${r.maxDailyLoss} daily loss limit, ${r.maxTrades} trades/day, ${r.allow.length ? `only ${r.allow.join(', ')}` : r.sectors ? r.sectors.join(', ') : 'all sectors'}`);
+  console.log(`Sizing: ${sizingText(r)}`);
+  console.log(`Markets: ${r.allow.length ? `only ${r.allow.join(', ')}` : r.sectors ? r.sectors.join(', ') : 'all sectors'} · loss guards: news ${r.newsGuard ? 'on' : 'off'}, earnings ${r.earningsGuard ? 'on' : 'off'}, market mood ${r.moodGuard ? 'on' : 'off'}`);
   console.log(`Mode: ${c.mode === 'live' ? 'LIVE (real orders)' : 'dry run (no real orders)'}`);
   if (args.includes('--test-order')) {
     const sym = 'F';
@@ -164,7 +192,8 @@ async function stopNow() {
   console.log('Created bot/STOP. The running bot will sell what it holds and stop for today within 15 seconds.\nDelete bot/STOP (or just restart tomorrow, it is cleared each morning) to let it trade again.');
 }
 
-async function run() {
+async function run(args = []) {
+  const todayOnly = args.includes('--today');
   const c = await config();
   const api = client(c);
   await api.loadTokens();
@@ -174,8 +203,9 @@ async function run() {
   const stateFile = F.state(c.mode);
   const state = await readJson(stateFile, {});
   const save = (s) => writeFile(stateFile, JSON.stringify(s)).catch(() => {});
+  const botRules = await rules();
   const runner = createRunner({
-    api, accountHash: hash, rules: await rules(), mode: c.mode, state, save,
+    api, accountHash: hash, rules: botRules, mode: c.mode, state, save,
     getSiteData: async () => {
       const r = await fetch(`${c.siteUrl}/data/daytrade.json?t=${Date.now()}`, { cache: 'no-store' });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -188,6 +218,9 @@ async function run() {
     notify, log: logger,
   });
   await logger(`AutoPilot started in ${live ? 'LIVE mode (real orders)' : 'DRY-RUN mode (no real orders)'} on account ${mask(number)}. Press Ctrl+C to stop (it sells what it holds first).`);
+  await logger(sizingText(botRules));
+  const startClock = nyClock();
+  if (todayOnly && !startClock.weekend && startClock.minutes < 570) await logger(`Waiting for the market to open at 9:30am New York time (${570 - startClock.minutes} minutes). Leave this window open.`);
   notify(`AutoPilot started (${live ? 'LIVE' : 'dry run'}).`);
 
   let stopping = false;
@@ -201,6 +234,8 @@ async function run() {
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+  process.on('SIGHUP', shutdown); // the window was closed: still try to sell what the bot holds
+  for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {}); // no window to print to
 
   let lastDay = null, loginWarned = null, ntfySince = Math.floor(Date.now() / 1000);
   for (;;) {
@@ -236,14 +271,27 @@ async function run() {
       }
       await logger(`⚠ ${err.message}`);
     }
+    // "Today only": stop once today's session is over (or there isn't one).
+    if (todayOnly) {
+      const now = nyClock();
+      const done = now.weekend ? 'The market is closed today (weekend).'
+        : runner.state.closedDay === now.day ? 'The market is closed today (holiday).'
+          : now.minutes >= 962 && (!runner.state.today || runner.state.today.day !== now.day || runner.state.today.done)
+            ? (runner.state.today?.day === now.day ? 'The market has closed. Done for today.' : 'The market already closed for today. Start it again tomorrow morning.') : null;
+      if (done) {
+        const sum = runner.state.account?.days?.at(-1);
+        await logger(`${done}${sum?.day === now.day ? ` Today: ${sum.trades} trade${sum.trades === 1 ? '' : 's'}, ${sum.pl >= 0 ? '+' : '−'}$${Math.abs(sum.pl).toFixed(2)}.` : ''}`);
+        process.exit(0);
+      }
+    }
     await sleep(clock.open ? 15e3 : 60e3);
   }
 }
 
 const [cmd = 'help', ...args] = process.argv.slice(2);
-const commands = { setup, login, check: () => check(args), run, golive: () => setMode('live'), dryrun: () => setMode('dry-run'), status, stop: stopNow };
+const commands = { setup, login, check: () => check(args), run: () => run(args), golive: () => setMode('live'), dryrun: () => setMode('dry-run'), status, stop: stopNow };
 if (!commands[cmd]) {
-  console.log((await readFile(fileURLToPath(import.meta.url), 'utf8')).split('\n').slice(1, 13).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
+  console.log((await readFile(fileURLToPath(import.meta.url), 'utf8')).split('\n').slice(1, 15).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
 } else {
   try { await commands[cmd](); } catch (err) { console.error(`\n✗ ${err.message}`); process.exit(1); }
 }

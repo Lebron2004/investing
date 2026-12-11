@@ -12,7 +12,7 @@
 import { nyClock } from '../public/js/lib/daytrade.js';
 import {
   normalizeRules, newBotAccount, pickWatchlist, newDay, step, endDay, setMarket, setOpeningRange,
-  blockEntries, applyLearned, brokerFilled, brokerCancelled, brokerExit, triggerOf, OPEN_MIN,
+  blockEntries, applyLearned, sizeForAccount, brokerFilled, brokerCancelled, brokerExit, triggerOf, OPEN_MIN,
 } from '../public/js/lib/autopilot.js';
 import { nyDayMinute } from '../lib/replay-data.js';
 import { bracketOrder, exitOco, marketSell, flattenOrder, fillPrice, isDone, LoginNeeded } from './schwab.js';
@@ -117,19 +117,27 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
       const b = a?.currentBalances || {};
       const cash = b.cashAvailableForTrading ?? b.availableFunds ?? b.cashBalance ?? 0;
       st.account.cash = r2(cash);
+      const bigMargin = a?.type === 'MARGIN' && (b.liquidationValue ?? 0) >= 25000;
+      if (a?.type === 'MARGIN' && !bigMargin) pdtUsed = a.roundTrips ?? null;
+      dayRules = sizeForAccount(dayRules, cash, { pdtExempt: bigMargin });
       if (a?.type === 'CASH') dayRules.cashAccount = true;
-      if (a?.type === 'MARGIN' && (b.liquidationValue ?? 0) < 25000) pdtUsed = a.roundTrips ?? null;
-      dayRules.budget = Math.min(rules.budget, cash);
       if (cash < 1) say(`Schwab shows $${cash.toFixed(2)} available to trade, so the bot will sit out today.`, { push: true });
     } else {
-      dayRules.budget = Math.min(rules.budget, st.account.cash);
+      // Dry run with "let the bot decide": practice with the same amount that's really in the account.
+      if (rules.autoSize && !st.account.days?.length && !st.account.trades?.length) {
+        const a = await api.account(accountHash).catch(() => null);
+        const b = a?.currentBalances || {};
+        const cash = b.cashAvailableForTrading ?? b.availableFunds ?? b.cashBalance;
+        if (cash > 0) st.account = newBotAccount({ startCash: r2(cash) });
+      }
+      dayRules = sizeForAccount(dayRules, st.account.cash);
     }
     const { watch, newsSkips } = pickWatchlist(recs, dayRules, st.account);
     st.today = newDay(clock.day, watch, dayRules, st.account, { broker: true, mood: data.market?.mood, guarded: newsSkips });
     if (data.market?.mood && dayRules.moodGuard && data.market.mood.level !== 'calm') say(`Market mood: ${data.market.mood.level}. ${data.market.mood.level === 'fearful' ? 'Sitting out today.' : data.market.mood.level === 'nervous' ? 'Half-size trades today.' : ''}`);
     if (pdtUsed != null) st.today.pdtUsed = Math.max(st.today.pdtUsed, pdtUsed);
     const age = (now() - Date.parse(data.updated)) / 3600e3;
-    say(`${live ? '' : '[dry run] '}Good morning. Budget $${dayRules.budget.toFixed(2)}. Watching: ${watch.map((r) => r.symbol).join(', ') || 'nothing fits your rules today'}.${age > 30 ? ' (The AI forecasts are over a day old.)' : ''}`, { push: true });
+    say(`${live ? '' : '[dry run] '}Good morning. Budget $${dayRules.budget.toFixed(2)}${dayRules.autoSize ? ` (all available cash), up to $${(dayRules.budget * dayRules.riskPct).toFixed(2)} risk per trade, stops for the day after −$${dayRules.maxDailyLoss.toFixed(2)}` : ''}. Watching: ${watch.map((r) => r.symbol).join(', ') || 'nothing fits your rules today'}.${age > 30 ? ' (The AI forecasts are over a day old.)' : ''}`, { push: true });
   }
 
   // The real opening range from Schwab's 5-minute bars (falls back to the day's high/low).

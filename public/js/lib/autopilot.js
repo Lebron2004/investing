@@ -47,6 +47,7 @@ export const DEFAULT_RULES = {
   marketFilter: true,  // only buy while SPY is above its opening price
   maxChase: 0.005,     // don't buy more than 0.5% above the trigger
   tips: [],            // big-investor playbook filters (see playbook.js)
+  autoSize: false,     // "let the bot decide": size from all the cash in the account (see sizeForAccount)
   newsGuard: true,     // skip stocks with risky news in the last 2 days (lawsuits, downgrades, guidance cuts…)
   earningsGuard: true, // skip stocks that report earnings today or tomorrow
   moodGuard: true,     // trade half size when the market is nervous, sit out when it's fearful
@@ -85,6 +86,7 @@ export function normalizeRules(input = {}) {
     maxChase: num(x.maxChase, d.maxChase, 0, 0.05),
     tips: [...new Set((Array.isArray(x.tips) ? x.tips : []).filter((k) => TIP[k]))],
     autoLearn: !!x.autoLearn,
+    autoSize: !!x.autoSize,
     newsGuard: x.newsGuard !== false,
     earningsGuard: x.earningsGuard !== false,
     moodGuard: x.moodGuard !== false,
@@ -114,6 +116,24 @@ export function applyLearned(rules, learned) {
   const x = learned.settings;
   const next = normalizeRules({ ...rules, orMinutes: x.orMinutes, targetR: x.targetR, breakevenR: x.breakevenR, marketFilter: x.marketFilter, tips: [...new Set([...(rules.tips || []), ...(x.tips || [])])] });
   return { rules: { ...next, budget: rules.budget }, note: `Auto-learn: using today's learned settings (${x.orMinutes}-min range, target ${x.targetR}×, break-even ${x.breakevenR ? 'on' : 'off'}, ${x.marketFilter ? 'S&P filter' : 'any market'}${x.tips?.length ? `, tips: ${tipNames(x.tips).join(', ')}` : ''}).` };
+}
+
+// Today's money rules. Normally: your budget (capped by the cash you have). With autoSize ("let the
+// bot decide"), it uses all the cash in the account, and the protections scale with it: about 2% of
+// the account at risk per trade, done for the day after about a 4% loss, more trades and positions
+// only for bigger accounts, and the pattern-day-trader limit only where it applies.
+export function sizeForAccount(rules, cash, { pdtExempt = false } = {}) {
+  const c = Math.max(0, Number(cash) || 0);
+  if (!rules.autoSize) return { ...rules, budget: Math.min(rules.budget, c) };
+  return {
+    ...rules,
+    budget: r2(c),
+    riskPct: 0.02,
+    maxDailyLoss: Math.max(1, r2(c * 0.04)),
+    maxTrades: c >= 25000 ? 4 : c >= 2000 ? 3 : 2,
+    maxOpen: c >= 2000 ? 2 : 1,
+    pdt: !pdtExempt,
+  };
 }
 
 // --- Pattern-day-trader rule ---------------------------------------------------------------
@@ -498,7 +518,7 @@ export function replay(rulesIn, days, { account = null } = {}) {
   const dayStates = [];
   for (const d of days) {
     // Like a real account: today's budget can't be more than the cash you have.
-    const dayRules = { ...rules, budget: Math.min(rules.budget, acct.cash) };
+    const dayRules = sizeForAccount(rules, acct.cash);
     const { watch } = pickWatchlist(d.records, dayRules, acct);
     const s = newDay(d.day, watch, dayRules, acct);
     const streams = [['SPY', d.spy || []], ...watch.map((r) => [r.symbol, d.bars[r.symbol] || []])];

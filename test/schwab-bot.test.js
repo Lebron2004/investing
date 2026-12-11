@@ -207,3 +207,20 @@ test('client refreshes the 30-minute token and reads the order number Schwab ret
   assert.equal(JSON.parse(await readFile(tokenFile, 'utf8')).access_token, 'new');
   assert.equal((await api.quotes(['SPY'])).SPY.c, 500);
 });
+
+test('let the bot decide: live uses all Schwab cash; dry run practices with the real amount', async () => {
+  const live = setup('live', { autoSize: true, budget: 100 });
+  live.api.cash = 2500;
+  await at(live, '09:35');
+  assert.equal(live.state.today.rules.budget, 2500);
+  assert.equal(live.state.today.rules.maxDailyLoss, 100);
+  assert.equal(live.state.today.rules.maxOpen, 2);
+  assert.ok(live.msgs.some((m) => /all available cash/.test(m)));
+
+  const dry = setup('dry-run', { autoSize: true });
+  dry.api.cash = 812.4;
+  await at(dry, '09:35');
+  assert.equal(dry.state.account.startCash, 812.4, 'paper account starts with the real cash');
+  assert.equal(dry.state.today.rules.budget, 812.4);
+  assert.equal(dry.api.sent.length, 0);
+});

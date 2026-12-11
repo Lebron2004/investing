@@ -12,6 +12,116 @@ and the bot reminds you on your phone. Everything else is automatic.
 
 ---
 
+## Quick start on a Mac (about 15 minutes, once)
+
+You need your Schwab app's **App Key** and **Secret** (developer.schwab.com → Dashboard → your app).
+The app's Callback URL must be exactly `https://127.0.0.1`.
+
+**1. Install Node.js.** Go to **nodejs.org** and download the **LTS** version for macOS. Open the
+installer and click through it.
+
+**2. Get StockWise.**
+- Open **Terminal**: press Cmd+Space, type `Terminal`, press Enter.
+- Paste this and press Enter:
+
+```
+cd ~/Documents && git clone https://github.com/Lebron2004/investing.git
+```
+
+- If your Mac offers to install "command line developer tools", click **Install**, wait, then paste
+  the line again.
+- This creates `Documents/investing`. With git, the Start file updates the bot by itself each morning.
+
+**3. Set it up.** Paste this and press Enter:
+
+```
+cd ~/Documents/investing && node bot/schwab-bot.js setup
+```
+
+- Paste your **App Key**, then your **Secret**, each followed by Enter.
+- Your keys are typed only into your own Mac. They're saved in `bot/config.json`, which never goes to
+  GitHub. Don't paste them anywhere else, and don't share them.
+- When it asks how to size trades, press Enter for **1) Let the bot decide**.
+
+**4. Log in to Schwab.**
+
+```
+node bot/schwab-bot.js login
+```
+
+1. Open the link it prints and log in with your normal Schwab username and password.
+2. Approve access.
+3. The browser lands on a page that won't load (`https://127.0.0.1/?code=...`). That's expected.
+4. Copy the whole address from the address bar, paste it into Terminal and press Enter.
+5. Do it within 30 seconds: the code expires.
+
+**5. Test it.**
+
+```
+node bot/schwab-bot.js check --test-order
+```
+
+This shows your account and cash. It then places one buy order for a single share at half price,
+so it won't fill, and cancels it right away. That proves orders work.
+
+**6. Every morning:**
+1. Open Finder → **Documents → investing → bot**.
+2. Double-click **Start AutoPilot.command**.
+   - The first time, macOS may say it can't verify the file. Right-click it → **Open** → **Open**.
+3. A Terminal window opens. Leave it open. The bot:
+   1. updates itself,
+   2. waits for 9:30am New York time,
+   3. trades,
+   4. sells everything by 3:55pm,
+   5. stops by itself after the close.
+4. Keep the Mac **plugged in with the lid open**. The window stops it from sleeping on its own.
+
+**7. Going live.** It starts in **dry-run** mode: real Schwab prices and your real cash amount,
+but **no real orders**. It writes "[dry run] Would send…" instead. Watch it for a few days. When
+you're happy, run this in Terminal (type `LIVE` to confirm), and the next morning's start uses
+real orders:
+
+```
+cd ~/Documents/investing && node bot/schwab-bot.js golive
+```
+
+**To stop it:** press **Ctrl+C** in its window. It sells what the bot holds, then stops. Avoid
+closing the window while it holds shares. Your stop-losses stay at Schwab either way.
+
+**Windows:** steps 1–5 are the same in Command Prompt (Git for Windows from git-scm.com gives you
+`git`). Each morning, double-click **Start AutoPilot (Windows).bat** in the `bot` folder. Set
+Settings → System → Power → Sleep to **Never** while it runs.
+
+## "Let the bot decide": what it decides
+
+You don't set a budget or limits: it uses all the cash Schwab says is available to trade, and
+sizes everything from that. A few protections stay on no matter what, scaled to your account.
+They're what keeps one bad day from wiping it out:
+
+| Account cash | Risk per trade | Done for the day after | Trades per day | Positions at once |
+|---|---|---|---|---|
+| under $2,000 | about 2% | about 4% down | 2 | 1 |
+| $2,000 – $25,000 | about 2% | about 4% down | 3 | 2 |
+| over $25,000 | about 2% | about 4% down | 4 | 2 |
+
+**On every trade:**
+- a stop-loss sits at Schwab;
+- no margin, shorting or options;
+- everything is sold by 3:55pm;
+- the news, earnings and market-mood guards apply;
+- it uses the newest settings the site's daily training found, but only when they held up on recent
+  days the model never trained on (auto-learn).
+
+**Account rules it follows:**
+- **Cash accounts:** money from a sale settles the next business day, so it uses each dollar once a
+  day. With about $100 that's usually one trade a day.
+- **Margin accounts under $25,000:** it follows the 3-day-trades-in-5-days rule.
+
+Want to set your own limits instead? Set them on the website's AutoPilot page, press **Download rules
+for the Schwab bot**, and save the file as `bot/rules.json`.
+
+---
+
 ## How it trades your money safely
 
 - **One bracket order per trade.** Every buy goes to Schwab as a *1st Triggers OCO* order: a limit
