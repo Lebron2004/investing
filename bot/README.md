@@ -14,8 +14,10 @@ and the bot reminds you on your phone. Everything else is automatic.
 
 ## Quick start on a Mac (about 15 minutes, once)
 
-You need your Schwab app's **App Key** and **Secret** (developer.schwab.com → Dashboard → your app).
-The app's Callback URL must be exactly `https://127.0.0.1`.
+You need your Schwab app's **Client ID** and **Client Secret** (developer.schwab.com → Dashboard →
+your app; use the copy icons). Older Schwab pages call them "App Key" and "Secret". The app's Callback
+URL must be exactly `https://127.0.0.1`. Treat the Client Secret like a password: never post it or
+screenshot it.
 
 **1. Install Node.js.** Go to **nodejs.org** and download the **LTS** version for macOS. Open the
 installer and click through it.
@@ -38,7 +40,7 @@ cd ~/Documents && git clone https://github.com/Lebron2004/investing.git
 cd ~/Documents/investing && node bot/schwab-bot.js setup
 ```
 
-- Paste your **App Key**, then your **Secret**, each followed by Enter.
+- Paste your **Client ID**, then your **Client Secret**, each followed by Enter.
 - Your keys are typed only into your own Mac. They're saved in `bot/config.json`, which never goes to
   GitHub. Don't paste them anywhere else, and don't share them.
 - When it asks how to size trades, press Enter for **1) Let the bot decide**.

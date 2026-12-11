@@ -80,12 +80,14 @@ async function setup() {
   console.log(`
 StockWise AutoPilot for Schwab: one-time setup
 ================================================
-You need a Schwab developer app first (see bot/README.md, step 1). On developer.schwab.com → Dashboard
-→ your app, copy the "App Key" and "Secret". Its Callback URL must be exactly: https://127.0.0.1
+You need a Schwab developer app first (see bot/README.md). On developer.schwab.com → Dashboard → your app,
+use the copy icons next to "Client ID" and "Client Secret". Its Callback URL must be exactly: https://127.0.0.1
+Your keys stay on this computer (bot/config.json). Never paste them anywhere else.
 `);
   const old = (await readJson(F.config)) || {};
-  const appKey = (await ask(`App Key${old.appKey ? ' (Enter to keep)' : ''}: `)) || old.appKey;
-  const appSecret = (await ask(`Secret${old.appSecret ? ' (Enter to keep)' : ''}: `)) || old.appSecret;
+  const appKey = ((await ask(`Client ID (Schwab's "App Key")${old.appKey ? ' (Enter to keep)' : ''}: `)) || old.appKey || '').trim();
+  const appSecret = ((await ask(`Client Secret${old.appSecret ? ' (Enter to keep)' : ''}: `)) || old.appSecret || '').trim();
+  if (!appKey || !appSecret) { console.log('Both the Client ID and the Client Secret are needed. Run setup again.'); process.exit(1); }
   console.log('\nPhone notifications (optional, free): install the "ntfy" app, subscribe to a topic name that only you know,\ne.g. stockwise-jash-83kd2, and type the same name here. Leave blank to skip.');
   const ntfyTopic = (await ask(`ntfy topic${old.ntfyTopic ? ` (Enter to keep "${old.ntfyTopic}")` : ''}: `)) || old.ntfyTopic || '';
   const accountNumber = (await ask('Last 4 digits of the Schwab account to trade (Enter = your first account): ')) || old.accountNumber || '';
