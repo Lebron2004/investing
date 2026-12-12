@@ -22,6 +22,14 @@ export const COINS = [
   ['BTC', 'Bitcoin'], ['ETH', 'Ethereum'], ['SOL', 'Solana'], ['XRP', 'XRP'], ['DOGE', 'Dogecoin'],
   ['ADA', 'Cardano'], ['AVAX', 'Avalanche'], ['LINK', 'Chainlink'], ['LTC', 'Litecoin'], ['DOT', 'Polkadot'],
 ];
+// Meme coins: joke/hype coins with no business behind them. Coinbase lists these against USD.
+// Tested Dec 2026 on Coinbase prices: every strategy lost money on them over the past year (holding
+// them lost 44-88%); slow daily trend rules only paid off in the 2024 meme boom.
+export const MEME_COINS = [
+  ['SHIB', 'Shiba Inu'], ['PEPE', 'Pepe'], ['BONK', 'Bonk'], ['WIF', 'dogwifhat'], ['FLOKI', 'Floki'],
+  ['TRUMP', 'Official Trump'], ['PENGU', 'Pudgy Penguins'], ['FARTCOIN', 'Fartcoin'], ['POPCAT', 'Popcat'],
+];
+const ALL_COINS = [...COINS, ...MEME_COINS];
 export const TIMEFRAMES = { '1h': 3600, '6h': 21600, '1d': 86400 };
 
 export const STRATEGIES = {
@@ -61,7 +69,7 @@ export function normalizeCryptoRules(x0 = {}) {
     maxPositions: Math.round(num(x.maxPositions, d.maxPositions, 1, 10)),
     maxDailyLoss: num(x.maxDailyLoss, d.maxDailyLoss, 0.5, 1e6),
     maxDrawdownPct: num(x.maxDrawdownPct, d.maxDrawdownPct, 0.05, 0.9),
-    coins: (Array.isArray(x.coins) ? x.coins : d.coins).filter((c) => COINS.some(([s]) => s === c)),
+    coins: (Array.isArray(x.coins) ? x.coins : d.coins).filter((c) => ALL_COINS.some(([s]) => s === c)),
     timeframe: TIMEFRAMES[x.timeframe] ? x.timeframe : d.timeframe,
     strategy: STRATEGIES[x.strategy] ? x.strategy : d.strategy,
     trendFilter: !!x.trendFilter,

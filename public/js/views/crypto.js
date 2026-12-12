@@ -1,6 +1,6 @@
 import { money, pct, esc, toneOf } from '../api.js';
 import { history } from '../cryptodata.js';
-import { COINS, TIMEFRAMES, STRATEGIES, normalizeCryptoRules, replayCrypto, trainCrypto, describeCrypto, equity, cryptoStats } from '../lib/cryptobot.js';
+import { COINS, MEME_COINS, TIMEFRAMES, STRATEGIES, normalizeCryptoRules, replayCrypto, trainCrypto, describeCrypto, equity, cryptoStats } from '../lib/cryptobot.js';
 import { cryptoState, onCryptoChange, startCrypto, stopCrypto, saveCryptoRules, resetCrypto, sellAllCrypto } from '../cryptorunner.js';
 
 const TF_LABEL = { '1h': '1-hour candles (most trades)', '6h': '6-hour candles (balanced)', '1d': 'Daily candles (fewest trades)' };
@@ -8,6 +8,8 @@ const HISTORY_BARS = { '1h': 2000, '6h': 1500, '1d': 1000 }; // ~3 months, ~1 ye
 const fmtT = (t) => new Date(t).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const fmtD = (t) => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 const signed = (v) => `${v >= 0 ? '+' : '−'}${money(Math.abs(v))}`;
+
+const coinChip = (r) => ([s, n]) => `<label class="chip-check"><input type="checkbox" name="coin" value="${s}" ${r.coins.includes(s) ? 'checked' : ''}> ${s} <span class="muted">${n}</span></label>`;
 
 export async function renderCrypto(app) {
   app.innerHTML = `
@@ -57,7 +59,9 @@ function drawRules(form, r, saved = '') {
       <p class="small muted">Settings: ${esc(describeCrypto(r))}. Train can tune these.</p>
     </fieldset>
     <fieldset><legend>Coins it may trade</legend>
-      <div class="ap-sectors">${COINS.map(([s, n]) => `<label class="chip-check"><input type="checkbox" name="coin" value="${s}" ${r.coins.includes(s) ? 'checked' : ''}> ${s} <span class="muted">${n}</span></label>`).join('')}</div>
+      <div class="ap-sectors">${COINS.map(coinChip(r)).join('')}</div>
+      <p class="small"><strong>Meme coins</strong> <span class="badge down">very risky</span> <span class="muted">Hype coins that can double or drop 90%. On Coinbase prices, every strategy here lost money on them over the past year, and holding them lost 44–88%. Only slow daily trend rules (Turtle or the 10/50 average) made money, and only in the 2024 meme boom. Practice with them here before ever using real money.</span></p>
+      <div class="ap-sectors">${MEME_COINS.map(coinChip(r)).join('')}</div>
     </fieldset>
     <fieldset><legend>Money</legend>
       <div class="row">

@@ -36,6 +36,7 @@ test('limits: max positions, daily loss and the drawdown circuit breaker', () =>
   assert.match(a.halted, /Circuit breaker/);
   assert.equal(equity(a, { BTC: 85 }), 85);
   assert.equal(normalizeCryptoRules({ coins: ['BTC', 'FAKE'] }).coins.join(), 'BTC');
+  assert.equal(normalizeCryptoRules({ coins: ['PEPE', 'BTC', 'FAKE'] }).coins.join(), 'PEPE,BTC', 'meme coins can be picked too');
   assert.equal(normalizeCryptoRules({ startCash: 50, budget: 500 }).budget, 50);
 });
 
