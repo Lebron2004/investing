@@ -28,6 +28,19 @@ const deskRecords = (data) => [...(data.stocks || []), ...(data.etfs || [])]
  * state: { account, today } (persisted by the caller via save()). getSiteData(): the website's
  * data/daytrade.json (AI forecasts). notify(text): phone notification. log(text): console/file.
  */
+// The AI's forecasts are built from each day's closing prices, so they're current when the website
+// was updated after the most recent weekday close (on a Monday morning, Friday's close counts).
+export function forecastsCurrent(updated, nowMs) {
+  const t = Date.parse(updated);
+  if (!Number.isFinite(t)) return false;
+  const today = nyClock(new Date(nowMs));
+  let d = new Date(`${today.day}T12:00:00Z`);
+  if (today.weekend || today.minutes < 960) do { d = new Date(d.getTime() - 864e5); } while ([0, 6].includes(d.getUTCDay()));
+  const lastCloseDay = d.toISOString().slice(0, 10);
+  const u = nyClock(new Date(t));
+  return u.day > lastCloseDay || (u.day === lastCloseDay && u.minutes >= 960);
+}
+
 export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run', state, save, getSiteData, getLearned = async () => null, notify = () => {}, log = () => {}, now = () => Date.now() }) {
   const live = mode === 'live';
   const rules = normalizeRules(rulesIn);
@@ -162,8 +175,7 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
     st.today = newDay(clock.day, watch, dayRules, st.account, { broker: true, mood: data.market?.mood, guarded: newsSkips });
     if (data.market?.mood && dayRules.moodGuard && data.market.mood.level !== 'calm') say(`Market mood: ${data.market.mood.level}. ${data.market.mood.level === 'fearful' ? 'Sitting out today.' : data.market.mood.level === 'nervous' ? 'Half-size trades today.' : ''}`);
     if (pdtUsed != null) st.today.pdtUsed = Math.max(st.today.pdtUsed, pdtUsed);
-    const age = (now() - Date.parse(data.updated)) / 3600e3;
-    say(`${live ? '' : '[dry run] '}Good morning. Budget $${dayRules.budget.toFixed(2)}${dayRules.autoSize ? ` (all available cash), up to $${(dayRules.budget * dayRules.riskPct).toFixed(2)} risk per trade, stops for the day after −$${dayRules.maxDailyLoss.toFixed(2)}` : ''}. Watching: ${watch.map((r) => r.symbol).join(', ') || 'nothing fits your rules today'}.${age > 30 ? ' (The AI forecasts are over a day old.)' : ''}`, { push: true });
+    say(`${live ? '' : '[dry run] '}Good morning. Budget $${dayRules.budget.toFixed(2)}${dayRules.autoSize ? ` (all available cash), up to $${(dayRules.budget * dayRules.riskPct).toFixed(2)} risk per trade, stops for the day after −$${dayRules.maxDailyLoss.toFixed(2)}` : ''}. Watching: ${watch.map((r) => r.symbol).join(', ') || 'nothing fits your rules today'}.${forecastsCurrent(data.updated, now()) ? '' : ' (Heads-up: the website hasn\'t updated since before the last close, so the AI\'s picks use older prices.)'}`, { push: true });
   }
 
   // The real opening range from Schwab's 5-minute bars (falls back to the day's high/low).

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRunner } from '../bot/runner.js';
+import { createRunner, forecastsCurrent } from '../bot/runner.js';
 import { bracketOrder, exitOco, flattenOrder, fillPrice, Schwab } from '../bot/schwab.js';
 
 // A pretend Schwab that behaves like the real order API: nested orders get ids, children wait
@@ -328,4 +328,17 @@ test('the Schwab bot always buys whole shares', async () => {
   await at(ctx, '10:02', { c: 20.25 });
   const qty = ctx.api.sent[0].orderLegCollection[0].quantity;
   assert.ok(Number.isInteger(qty) && qty > 0, `qty ${qty}`);
+});
+
+test('forecasts count as current when built after the last close (weekends included)', () => {
+  const mon11am = Date.parse('2026-12-14T16:04:00Z'); // Monday 11:04am New York
+  assert.equal(forecastsCurrent('2026-12-12T11:54:00Z', mon11am), true, 'Saturday build has Friday\'s close');
+  assert.equal(forecastsCurrent('2026-12-11T21:30:00Z', mon11am), true, 'Friday 4:30pm build');
+  assert.equal(forecastsCurrent('2026-12-11T19:00:00Z', mon11am), false, 'Friday 2pm build is before the close');
+  const tue9am = Date.parse('2026-12-15T14:00:00Z');
+  assert.equal(forecastsCurrent('2026-12-15T06:10:00Z', tue9am), true, 'overnight build has Monday\'s close');
+  assert.equal(forecastsCurrent('2026-12-12T11:54:00Z', tue9am), false, 'missed Monday\'s close');
+  assert.equal(forecastsCurrent('2026-12-14T21:05:00Z', Date.parse('2026-12-14T21:30:00Z')), true, 'after today\'s close');
+  assert.equal(forecastsCurrent('2026-12-14T15:00:00Z', Date.parse('2026-12-14T21:30:00Z')), false);
+  assert.equal(forecastsCurrent('garbage', mon11am), false);
 });
