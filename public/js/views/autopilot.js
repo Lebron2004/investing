@@ -39,7 +39,7 @@ export async function renderAutopilot(app) {
         <li><strong>It waits</strong> for the opening range (the first 15, 30 or 60 minutes) to set a high and a low.</li>
         <li><strong>It buys</strong> only when the price breaks above that high, and only if the S&amp;P 500 is up on the day (unless you turn that filter off). It won't chase a stock that jumped too far past the trigger.</li>
         <li><strong>Every buy is protected</strong>: a stop-loss under the opening range and a profit target at 2× the risk (you choose). Once a trade is up 1× its risk, the stop moves to break-even.</li>
-        <li><strong>It sells everything before the close.</strong> Nothing is held overnight.</li>
+        <li><strong>Before the close it sells everything</strong>, except a trade that's in profit, which it may keep for one night (you choose) with its stop and target still in place. That one is sold by the next day's close at the latest.</li>
       </ol>
       <h3>Limits it can never break</h3>
       <ul class="small">
@@ -132,6 +132,7 @@ function drawRules(form, r, saved = '') {
       <p class="hint">Ways the bot avoids trades that are more likely to go wrong. No rule can promise zero losses, but these skip the riskiest days and stocks.</p>
       <label class="check"><input type="checkbox" name="newsGuard" ${r.newsGuard ? 'checked' : ''}> <span><strong>News guard:</strong> skip stocks with risky headlines in the last 2 days (lawsuits, investigations, downgrades, guidance cuts, stock offerings, recalls, CEO exits) or mostly bad news. Reads Yahoo Finance, Google News (Reuters, Bloomberg, Barron's, MarketWatch…) and, with your Finnhub key, fresh headlines each morning.</span></label>
       <label class="check"><input type="checkbox" name="earningsGuard" ${r.earningsGuard ? 'checked' : ''}> <span><strong>Earnings guard:</strong> skip stocks reporting earnings today or tomorrow. A surprise can jump the price past any stop.</span></label>
+      <label class="check"><input type="checkbox" name="holdWinners" ${r.holdWinners ? 'checked' : ''}> <span><strong>Keep winners overnight:</strong> a trade that's in profit at 3:55pm stays open one night, with its stop and target still at the broker, and is sold by the next day's close. On 60 past days this made more than it lost to overnight drops. A stock can open below its stop after bad news, so the loss can be bigger than planned. Losing trades are always sold the same day.</span></label>
       <label class="check"><input type="checkbox" name="moodGuard" ${r.moodGuard ? 'checked' : ''}> <span><strong>Market-mood guard:</strong> half-size trades when the market is nervous, and no trades when it's fearful (high VIX "fear gauge", a big S&amp;P drop, or headlines full of recession, rate and selloff fears). <a href="#/news">See today's mood</a>.</span></label>
     </fieldset>
     <fieldset><legend>Big-investor playbook</legend>
@@ -177,7 +178,7 @@ function readRules(form) {
     marketFilter: f.get('marketFilter') === 'on',
     tips: f.getAll('tip'), autoLearn: f.get('autoLearn') === 'on',
     autoSize: f.get('autoSize') === 'on',
-    newsGuard: f.get('newsGuard') === 'on', earningsGuard: f.get('earningsGuard') === 'on', moodGuard: f.get('moodGuard') === 'on',
+    newsGuard: f.get('newsGuard') === 'on', earningsGuard: f.get('earningsGuard') === 'on', moodGuard: f.get('moodGuard') === 'on', holdWinners: f.get('holdWinners') === 'on',
   };
 }
 
@@ -210,6 +211,7 @@ function drawStatus(el, st) {
     </div>
     ${statusText ? `<p class="small muted">${esc(statusText)}</p>` : ''}
     ${needsKey ? '<div class="notice warn small"><strong>Live prices needed.</strong> AutoPilot needs real-time prices to trade. Add a free Finnhub key under <a href="#/">Watchlist → Your account → Real-time prices</a>. Takes about a minute. Meanwhile you can still <strong>Test</strong> and <strong>Train</strong> it on past days below.</div>' : ''}
+    ${acct.carry?.length ? `<p class="small">Holding overnight: ${acct.carry.map((p) => `<strong>${esc(p.symbol)}</strong> ${p.shares} sh at ${money(p.entry)} (stop ${money(p.stop)}, target ${money(p.target)})`).join(', ')}. It's managed again at the open and sold by the close.</p>` : ''}
     ${stale ? '<div class="notice warn small">The bot hasn\'t checked prices in over 2 minutes. Keep this site open (a background tab is fine), and keep your computer from sleeping during market hours.</div>' : ''}
     <div class="big-stats four">
       <div><span class="label">Paper cash</span><span class="value">${money(acct.cash + open.reduce((a, p) => a + p.shares * p.entry, 0) + unreal)}</span><span class="sub">started with ${money(acct.startCash)}</span></div>

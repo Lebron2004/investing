@@ -312,7 +312,8 @@ async function run(args = []) {
             ? (runner.state.today?.day === now.day ? 'The market has closed. Done for today.' : 'The market already closed for today. Start it again tomorrow morning.') : null;
       if (done) {
         const sum = runner.state.account?.days?.at(-1);
-        await logger(`${done}${sum?.day === now.day ? ` Today: ${sum.trades} trade${sum.trades === 1 ? '' : 's'}, ${sum.pl >= 0 ? '+' : '−'}$${Math.abs(sum.pl).toFixed(2)}.` : ''}`);
+        const carry = runner.state.account?.carry || [];
+        await logger(`${done}${sum?.day === now.day ? ` Today: ${sum.trades} trade${sum.trades === 1 ? '' : 's'}, ${sum.pl >= 0 ? '+' : '−'}$${Math.abs(sum.pl).toFixed(2)}.` : ''}${carry.length ? ` Holding overnight: ${carry.map((p) => `${p.shares} ${p.symbol} (stop $${p.stop}, target $${p.target}, kept at Schwab)`).join(', ')}. Start the bot tomorrow morning so it can sell it by 3:55pm.` : ''}`);
         process.exit(0);
       }
     }

@@ -10,7 +10,8 @@
 //      (optional) and it isn't chasing (no more than 0.5% past the trigger).
 //   4. Every buy gets a stop-loss under the opening range and a profit target (2× the risk by
 //      default). The stop moves to break-even once the trade is up 1× its risk.
-//   5. Everything is sold before the close. Nothing is held overnight.
+//   5. Before the close it sells everything, except a winner it may keep for one night (holdWinners):
+//      its stop and target stay in place, and it's sold by the next day's close at the latest.
 // Hard limits it can never break: budget, risk per trade, daily loss limit, trades per day,
 // open positions, allowed markets/symbols, trading hours and (optionally) the pattern-day-trader rule.
 
@@ -52,6 +53,8 @@ export const DEFAULT_RULES = {
   newsGuard: true,     // skip stocks with risky news in the last 2 days (lawsuits, downgrades, guidance cuts…)
   earningsGuard: true, // skip stocks that report earnings today or tomorrow
   moodGuard: true,     // trade half size when the market is nervous, sit out when it's fearful
+  holdWinners: true,   // keep a trade that's in profit at 3:55pm overnight (one night at most), stop and
+                       // target still in place. Tested on 60 past days: it added more than it cost in gaps.
   autoLearn: false,    // each morning, use the settings and tips that tested best on recent unseen days
 };
 
@@ -91,6 +94,7 @@ export function normalizeRules(input = {}) {
     newsGuard: x.newsGuard !== false,
     earningsGuard: x.earningsGuard !== false,
     moodGuard: x.moodGuard !== false,
+    holdWinners: x.holdWinners !== false,
   };
   r.budget = Math.min(r.budget, r.startCash);
   return r;
@@ -169,7 +173,7 @@ export function restoreBotState(raw) {
   const acc = raw.account;
   const arr = (v) => (Array.isArray(v) ? v : []);
   const startCash = Number(acc.startCash) > 0 ? Number(acc.startCash) : rules.startCash;
-  const account = { ...newBotAccount({ startCash }), ...acc, startCash, cash: Number.isFinite(acc.cash) ? acc.cash : startCash, days: arr(acc.days), trades: arr(acc.trades), dayTrades: arr(acc.dayTrades) };
+  const account = { ...newBotAccount({ startCash }), ...acc, startCash, cash: Number.isFinite(acc.cash) ? acc.cash : startCash, days: arr(acc.days), trades: arr(acc.trades), dayTrades: arr(acc.dayTrades), carry: arr(acc.carry).filter((p) => p && typeof p.symbol === 'string' && p.shares > 0) };
   let today = raw.today;
   const usable = today && typeof today === 'object' && typeof today.day === 'string' && today.watch && typeof today.watch === 'object'
     && Array.isArray(today.positions) && Array.isArray(today.log);
@@ -229,6 +233,13 @@ export function newDay(day, watchRecs, rules, account, { broker = false, mood = 
     pdtUsed: dayTradesInWindow(account, day),
   };
   for (const r of watchRecs) s.watch[r.symbol] = watchEntry(r);
+  // Positions kept overnight come back first thing: they're managed (and sold by the close) today.
+  for (const pos of account?.carry || []) {
+    s.positions.push(pos);
+    s.watch[pos.symbol] = { ...watchEntry({ symbol: pos.symbol, prevClose: null, atr: pos.risk / 0.4 }), orHigh: pos.orHigh, orLow: pos.orLow, orDone: true, status: 'in', held: pos.fromDay };
+    log(s, OPEN_MIN - 30, pos.symbol, 'info', `Still holding ${pos.shares} ${pos.symbol} from ${pos.fromDay} (bought at ${money(pos.entry)}). Stop ${money(pos.stop)}, target ${money(pos.target)}. It's sold by ${fmtMin(rules.flatMin)} today at the latest.`);
+  }
+  if (account) account.carry = [];
   const who = tipNames(rules.tips);
   log(s, OPEN_MIN - 30, null, 'info', watchRecs.length
     ? `Watching ${watchRecs.map((r) => r.symbol).join(', ')} (the AI's most likely big movers that fit your rules${who.length ? ` and ${[...new Set(who)].join(', ')}'s rules` : ''}).`
@@ -318,7 +329,7 @@ export function step(s, symbol, bar, account) {
   // Manage an open position
   const pos = s.positions.find((p) => p.symbol === symbol);
   if (pos) {
-    if (bar.m >= pos.entryM + (bar.h === bar.l ? 0 : 5)) manage(s, pos, bar, account);
+    if (pos.fromDay || bar.m >= pos.entryM + (bar.h === bar.l ? 0 : 5)) manage(s, pos, bar, account);
     return s;
   }
   if (bar.m >= rules.flatMin) return s;
@@ -411,8 +422,24 @@ function manage(s, pos, bar, account) {
     return exit(s, pos, bar.m, px, pos.stop >= pos.entry ? 'break-even stop' : 'stop-loss', account);
   }
   if (bar.h >= pos.target) return exit(s, pos, bar.m, Math.max(pos.target, bar.o), 'profit target', account);
-  if (bar.m + (bar.h === bar.l ? 0 : 5) >= rules.flatMin) return exit(s, pos, bar.m, bar.c * (1 - SLIPPAGE), 'end of day (never holds overnight)', account);
+  if (bar.m + (bar.h === bar.l ? 0 : 5) >= rules.flatMin && !pos.overnight) {
+    if (keepsOvernight(s, pos, bar.c)) return holdOvernight(s, pos, bar.m, bar.c);
+    return exit(s, pos, bar.m, bar.c * (1 - SLIPPAGE), endOfDayWhy(pos), account);
+  }
   moveToBreakeven(s, pos, bar);
+}
+
+// Overnight: only a trade that's in profit near the close, and only for one night.
+export function keepsOvernight(s, pos, price) {
+  return !!s.rules.holdWinners && !pos.fromDay && (!s.broker || pos.filled) && price > pos.entry;
+}
+export const endOfDayWhy = (pos) => (pos.fromDay ? `end of day (held overnight from ${pos.fromDay})` : 'end of day');
+
+// Marks a winner to be kept overnight (endDay carries it to the next day). The runner calls this
+// after the stop and target are safely in place at the broker.
+export function holdOvernight(s, pos, m, price) {
+  pos.overnight = true;
+  log(s, m, pos.symbol, 'info', `Keeping ${pos.shares} ${pos.symbol} overnight: it's up ${money((price - pos.entry) * pos.shares)}. Stop ${money(pos.stop)} and target ${money(pos.target)} stay in place, and it's sold by ${fmtMin(s.rules.flatMin)} tomorrow at the latest.`);
 }
 
 function moveToBreakeven(s, pos, bar) {
@@ -468,12 +495,14 @@ function exit(s, pos, m, rawPx, why, account) {
   const w = s.watch[pos.symbol];
   if (w) w.status = 'done';
   const R = r2(pl / (pos.shares * (pos.entry - pos.initialStop)));
-  const trade = { day: s.day, symbol: pos.symbol, shares: pos.shares, entry: pos.entry, exit: px, entryM: pos.entryM, exitM: m, stop: pos.initialStop, target: pos.target, pl, R, why };
+  const trade = { day: s.day, symbol: pos.symbol, shares: pos.shares, entry: pos.entry, exit: px, entryM: pos.entryM, exitM: m, stop: pos.initialStop, target: pos.target, pl, R, why, ...(pos.fromDay ? { boughtOn: pos.fromDay } : {}) };
   s.fills.push({ m, symbol: pos.symbol, side: 'sell', shares: pos.shares, price: px });
   account.trades.push(trade);
   if (account.trades.length > 2000) account.trades.splice(0, account.trades.length - 2000);
-  account.dayTrades = [...(account.dayTrades || []), s.day].slice(-50);
-  s.pdtUsed++;
+  if (!pos.fromDay) { // bought and sold the same day
+    account.dayTrades = [...(account.dayTrades || []), s.day].slice(-50);
+    s.pdtUsed++;
+  }
   log(s, m, pos.symbol, pl >= 0 ? 'win' : 'loss', `SELL ${pos.shares} ${pos.symbol} at ${money(px)} (${why}): ${pl >= 0 ? '+' : '−'}${money(Math.abs(pl))} (${R >= 0 ? '+' : ''}${R}R).`);
   if (!s.halted && s.realized <= -s.rules.maxDailyLoss + 0.005) {
     s.halted = `Daily loss limit reached (${money(-s.realized)} lost today). Done for the day.`;
@@ -500,10 +529,15 @@ export function blockEntries(s, m, why) {
 // Closes the day: sells anything still open at its last price and records the day's result.
 export function endDay(s, account, { m = CLOSE_MIN, note = 'market close' } = {}) {
   if (s.done) return null;
-  for (const pos of [...s.positions]) exit(s, pos, m, (s.watch[pos.symbol]?.last ?? pos.entry) * (1 - SLIPPAGE), note, account);
+  const kept = s.positions.filter((p) => p.overnight);
+  for (const pos of s.positions.filter((p) => !p.overnight)) exit(s, pos, m, (s.watch[pos.symbol]?.last ?? pos.entry) * (1 - SLIPPAGE), note, account);
+  // Winners kept overnight move to the account; tomorrow's newDay picks them up.
+  account.carry = [...(account.carry || []), ...kept.map((p) => ({ ...p, overnight: false, fromDay: p.fromDay || s.day }))];
+  s.held = kept.map((p) => ({ symbol: p.symbol, shares: p.shares, entry: p.entry, stop: p.stop, target: p.target }));
+  s.positions = [];
   s.done = true;
   const trades = account.trades.filter((t) => t.day === s.day);
-  const summary = { day: s.day, pl: s.realized, trades: trades.length, wins: trades.filter((t) => t.pl > 0).length, endCash: account.cash, halted: s.halted && !/^You /.test(s.halted) ? s.halted : null };
+  const summary = { day: s.day, pl: s.realized, trades: trades.length, wins: trades.filter((t) => t.pl > 0).length, endCash: account.cash, halted: s.halted && !/^You /.test(s.halted) ? s.halted : null, ...(kept.length ? { holding: s.held } : {}) };
   account.days = [...(account.days || []).filter((d) => d.day !== s.day), summary].slice(-400);
   return summary;
 }
@@ -522,7 +556,7 @@ export function replay(rulesIn, days, { account = null } = {}) {
     const dayRules = sizeForAccount(rules, acct.cash);
     const { watch } = pickWatchlist(d.records, dayRules, acct);
     const s = newDay(d.day, watch, dayRules, acct);
-    const streams = [['SPY', d.spy || []], ...watch.map((r) => [r.symbol, d.bars[r.symbol] || []])];
+    const streams = [['SPY', d.spy || []], ...Object.keys(s.watch).map((sym) => [sym, d.bars[sym] || []])];
     const minutes = [...new Set(streams.flatMap(([, b]) => b.map((x) => x[0])))].sort((a, b) => a - b);
     const idx = Object.fromEntries(streams.map(([sym, b]) => [sym, new Map(b.map((x) => [x[0], x]))]));
     for (const m of minutes) {
@@ -534,6 +568,10 @@ export function replay(rulesIn, days, { account = null } = {}) {
     endDay(s, acct);
     dayStates.push(s);
   }
+  // Still holding something after the last day: count it at its last price, so results are complete.
+  const last = dayStates.at(-1);
+  for (const pos of acct.carry || []) exit(last, pos, CLOSE_MIN, (last.watch[pos.symbol]?.last ?? pos.entry) * (1 - SLIPPAGE), 'end of test (was held overnight)', acct);
+  if (last) acct.carry = [];
   return { account: acct, dayStates, stats: botStats(acct, rules) };
 }
 

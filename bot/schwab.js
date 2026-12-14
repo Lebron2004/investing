@@ -14,8 +14,8 @@ export const REFRESH_DAYS = 7;
 // --- Order builders (pure: these are the exact JSON bodies sent to Schwab) ------------------
 const px = (n) => Number(n >= 1 ? n.toFixed(2) : n.toFixed(4));
 const leg = (instruction, symbol, quantity) => ({ instruction, quantity, instrument: { symbol, assetType: 'EQUITY' } });
-const single = (instruction, symbol, qty, type, price) => ({
-  orderStrategyType: 'SINGLE', session: 'NORMAL', duration: 'DAY', orderType: type,
+const single = (instruction, symbol, qty, type, price, duration = 'DAY') => ({
+  orderStrategyType: 'SINGLE', session: 'NORMAL', duration, orderType: type,
   ...(type === 'STOP' ? { stopPrice: px(price) } : type === 'LIMIT' ? { price: px(price) } : {}),
   orderLegCollection: [leg(instruction, symbol, qty)],
 });
@@ -32,10 +32,12 @@ export function bracketOrder({ symbol, shares, limit, stop, target }) {
 }
 
 // Stop-loss + profit target for shares already owned (used after moving the stop to break-even).
-export function exitOco({ symbol, shares, stop, target }) {
+// gtc: good till cancelled, for a position kept overnight (they still only trigger 9:30am–4pm).
+export function exitOco({ symbol, shares, stop, target, gtc = false }) {
+  const d = gtc ? 'GOOD_TILL_CANCEL' : 'DAY';
   return {
     orderStrategyType: 'OCO',
-    childOrderStrategies: [single('SELL', symbol, shares, 'LIMIT', target), single('SELL', symbol, shares, 'STOP', stop)],
+    childOrderStrategies: [single('SELL', symbol, shares, 'LIMIT', target, d), single('SELL', symbol, shares, 'STOP', stop, d)],
   };
 }
 

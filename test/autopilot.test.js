@@ -62,8 +62,12 @@ test('stop-loss, break-even and target exits', () => {
   assert.ok(Math.abs(account.trades[0].pl) < 0.2);
 });
 
-test('never holds overnight and never buys after the last-buy time', () => {
-  let { s, account } = day(rules(), [bar(600, 20.1, 20.3, 20.05, 20.25), bar(950, 20.4, 20.45, 20.35, 20.4)]);
+test('sells at the end of the day (winners only kept if allowed) and never buys after the last-buy time', () => {
+  let { s, account } = day(rules({ holdWinners: false }), [bar(600, 20.1, 20.3, 20.05, 20.25), bar(950, 20.4, 20.45, 20.35, 20.4)]);
+  assert.equal(s.positions.length, 0);
+  assert.match(account.trades[0].why, /end of day/);
+  // A loser at 3:55pm is always sold, even with overnight holds on.
+  ({ s, account } = day(rules(), [bar(600, 20.1, 20.3, 20.05, 20.25), bar(950, 20.1, 20.15, 20.05, 20.1)]));
   assert.equal(s.positions.length, 0);
   assert.match(account.trades[0].why, /end of day/);
   ({ s } = day(rules(), [bar(905, 20.1, 20.3, 20.05, 20.25)]));
@@ -209,4 +213,64 @@ test('"let the bot decide" sizes from the whole account and scales the protectio
   assert.equal(sizeForAccount(base, 0.5).maxDailyLoss, 1, 'never below $1');
   const manual = sizeForAccount(normalizeRules({ startCash: 500, budget: 200 }), 120);
   assert.equal(manual.budget, 120, 'without autoSize: your budget, capped by the cash');
+});
+
+test('a winner is kept for one night, then managed and sold by the next close', () => {
+  const r = rules();
+  const { s, account } = day(r, [bar(600, 20.1, 20.3, 20.05, 20.25), bar(950, 20.4, 20.45, 20.35, 20.4)]);
+  assert.equal(s.positions[0].overnight, true, 'up at 3:55pm: kept');
+  const cashBefore = account.cash;
+  endDay(s, account);
+  assert.equal(account.trades.length, 0, 'not sold');
+  assert.equal(account.carry.length, 1);
+  assert.equal(account.cash, cashBefore, 'its cost stays out of the cash');
+  assert.deepEqual(s.held.map((h) => h.symbol), ['ABC']);
+  // Next day: it's back, managed from the first bar, and sold at 3:55pm if nothing else happens.
+  const s2 = newDay('2026-10-21', [rec('ZZZ')], r, account);
+  assert.equal(s2.positions.length, 1);
+  assert.equal(account.carry.length, 0);
+  assert.equal(s2.positions[0].fromDay, '2026-10-20');
+  step(s2, 'ABC', bar(570, 20.45, 20.5, 20.4, 20.45), account);
+  assert.equal(s2.positions.length, 1, 'between the stop and the target: still held');
+  step(s2, 'ABC', bar(955, 20.5, 20.55, 20.45, 20.5), account);
+  assert.equal(s2.positions.length, 0);
+  const t = account.trades[0];
+  assert.match(t.why, /held overnight from 2026-10-20/);
+  assert.equal(t.boughtOn, '2026-10-20');
+  assert.ok(t.pl > 0);
+  assert.equal(s2.pdtUsed, 0, 'held overnight: not a day trade');
+  assert.ok(!(account.dayTrades || []).includes('2026-10-21'));
+});
+
+test('a kept position that opens below its stop is sold at the open price', () => {
+  const r = rules();
+  const { s, account } = day(r, [bar(600, 20.1, 20.3, 20.05, 20.25), bar(950, 20.4, 20.45, 20.35, 20.4)]);
+  const stop = s.positions[0].stop;
+  endDay(s, account);
+  const s2 = newDay('2026-10-21', [], r, account);
+  step(s2, 'ABC', bar(570, 19.5, 19.6, 19.4, 19.5), account);
+  const t = account.trades[0];
+  assert.equal(t.why, 'stop-loss');
+  assert.ok(t.exit < stop && t.exit <= 19.5, `gap fill ${t.exit} below the stop ${stop}`);
+});
+
+test('a kept position never gets kept a second night', () => {
+  const r = rules();
+  const { s, account } = day(r, [bar(600, 20.1, 20.3, 20.05, 20.25), bar(950, 20.4, 20.45, 20.35, 20.4)]);
+  endDay(s, account);
+  const s2 = newDay('2026-10-21', [], r, account);
+  step(s2, 'ABC', bar(955, 20.5, 20.55, 20.45, 20.5), account);
+  assert.equal(s2.positions.length, 0);
+  endDay(s2, account);
+  assert.equal(account.carry.length, 0);
+});
+
+test('replay with overnight holds counts a position still held after the last day', () => {
+  const mk = (day, bars) => ({ day, records: [rec('ABC')], spy: [], bars: { ABC: bars } });
+  const orBars = [570, 575, 580, 585, 590, 595].map((m) => [m, 20, 20.2, 19.8, 20]);
+  const res = replay(rules(), [mk('2026-10-20', [...orBars, [600, 20.1, 20.3, 20.05, 20.25], [950, 20.4, 20.45, 20.35, 20.4]])]);
+  assert.equal(res.account.carry.length, 0);
+  assert.equal(res.account.trades.length, 1);
+  assert.match(res.account.trades[0].why, /end of test/);
+  assert.ok(res.stats.pl > 0);
 });

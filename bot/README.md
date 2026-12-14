@@ -136,8 +136,12 @@ for the Schwab bot**, and save the file as `bot/rules.json`.
 - It **never spends more than your budget** or the cash Schwab says is available to trade.
 - It **never sells shares it didn't buy.** Anything else you own is left alone.
 - If a buy doesn't fill within 90 seconds, it **cancels the buy** instead of chasing the price.
-- It moves the stop to break-even when a trade is up, and it **sells everything by 3:55pm**
-  (your setting). Nothing is held overnight.
+- It moves the stop to break-even when a trade is up, and it **sells by 3:55pm** (your setting),
+  except a trade that's **in profit**: that one may stay open **one night** (on by default; turn
+  "Keep winners overnight" off on the AutoPilot page to never hold overnight). Its stop and target
+  are switched to *good till cancelled*, so they stay at Schwab even while the bot is off. Start the
+  bot the next morning: it watches it and sells it by 3:55pm at the latest. Stops only trigger
+  during market hours, so a stock that opens below its stop is sold at the opening price.
 - After the daily loss limit, or any error talking to Schwab, it **stops opening new trades**
   for the day.
 - **Loss guards** (on by default, set on the AutoPilot page):

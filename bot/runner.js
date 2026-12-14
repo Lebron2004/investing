@@ -12,6 +12,7 @@
 import { nyClock } from '../public/js/lib/daytrade.js';
 import {
   normalizeRules, newBotAccount, pickWatchlist, fmtMin, newDay, step, endDay, setMarket, setOpeningRange,
+  keepsOvernight, holdOvernight, endOfDayWhy,
   blockEntries, applyLearned, sizeForAccount, brokerFilled, brokerCancelled, brokerExit, triggerOf, OPEN_MIN,
 } from '../public/js/lib/autopilot.js';
 import { nyDayMinute } from '../lib/replay-data.js';
@@ -50,7 +51,7 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
   {
     const t0 = nyClock(new Date(now()));
     const d = state.today;
-    if (d?.day === t0.day && !d.done && !d.positions?.length && !d.trades) state.today = null;
+    if (d?.day === t0.day && !d.done && !d.positions?.length && !d.trades && !d.fills?.length) state.today = null;
   }
   const st = state;
   const say = (text, { push = false } = {}) => { log(text); if (push) notify(text); };
@@ -58,14 +59,14 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
   async function tick() {
     const clock = nyClock(new Date(now()));
     if (st.today && st.today.day !== clock.day) {
-      if (st.today.positions.some((p) => p.filled)) say(`⚠ ${st.today.day} ended with open positions in the bot's records. Check thinkorswim.`, { push: true });
+      if (st.today.positions.some((p) => p.filled && !p.overnight)) say(`⚠ ${st.today.day} ended with open positions in the bot's records. Check thinkorswim.`, { push: true });
       endDay(st.today, st.account, { note: 'closed at the last price the bot saw' });
       st.today = null;
     }
     if (!clock.open) {
       if (st.today && !st.today.done && clock.minutes >= 960) {
         const sum = endDay(st.today, st.account);
-        if (sum) say(`Day done: ${sum.trades} trade${sum.trades === 1 ? '' : 's'}, ${sum.pl >= 0 ? '+' : '−'}$${Math.abs(sum.pl).toFixed(2)}.`, { push: true });
+        if (sum) say(`Day done: ${sum.trades} trade${sum.trades === 1 ? '' : 's'}, ${sum.pl >= 0 ? '+' : '−'}$${Math.abs(sum.pl).toFixed(2)}.${heldText(sum.holding)}`, { push: true });
       }
       return save(st);
     }
@@ -110,8 +111,13 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
         else await checkExits(s, pos, m, quotes[pos.symbol]);
         const still = s.positions.includes(pos);
         if (still && pos.filled && !pos.flattenOrderId) {
-          if (m >= s.rules.flatMin) await flatten(s, pos, m, 'end of day (never holds overnight)', quotes[pos.symbol]);
-          else if (pos.stop !== pos.sentStop) await replaceExits(s, pos, m, quotes[pos.symbol]);
+          if (m >= s.rules.flatMin) {
+            if (!pos.overnight) {
+              const price = fresh(quotes[pos.symbol]) ? quotes[pos.symbol].c : null;
+              if (price != null && keepsOvernight(s, pos, price)) await keepOvernight(s, pos, m, quotes[pos.symbol]);
+              else await flatten(s, pos, m, endOfDayWhy(pos), quotes[pos.symbol]);
+            }
+          } else if (pos.stop !== pos.sentStop) await replaceExits(s, pos, m, quotes[pos.symbol]);
         }
       } catch (err) {
         if (err instanceof LoginNeeded) throw err;
@@ -175,6 +181,7 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
     st.today = newDay(clock.day, watch, dayRules, st.account, { broker: true, mood: data.market?.mood, guarded: newsSkips });
     if (data.market?.mood && dayRules.moodGuard && data.market.mood.level !== 'calm') say(`Market mood: ${data.market.mood.level}. ${data.market.mood.level === 'fearful' ? 'Sitting out today.' : data.market.mood.level === 'nervous' ? 'Half-size trades today.' : ''}`);
     if (pdtUsed != null) st.today.pdtUsed = Math.max(st.today.pdtUsed, pdtUsed);
+    for (const p of st.today.positions.filter((x) => x.fromDay)) say(`Still holding ${p.shares} ${p.symbol} from ${p.fromDay} (bought at $${p.entry.toFixed(2)}). Stop $${p.stop}, target $${p.target}. It's sold by ${fmtMin(st.today.rules.flatMin)} today at the latest.`);
     say(`${live ? '' : '[dry run] '}Good morning. Budget $${dayRules.budget.toFixed(2)}${dayRules.autoSize ? ` (all available cash), up to $${(dayRules.budget * dayRules.riskPct).toFixed(2)} risk per trade, stops for the day after −$${dayRules.maxDailyLoss.toFixed(2)}` : ''}. Watching: ${watch.map((r) => r.symbol).join(', ') || 'nothing fits your rules today'}.${forecastsCurrent(data.updated, now()) ? '' : ' (Heads-up: the website hasn\'t updated since before the last close, so the AI\'s picks use older prices.)'}`, { push: true });
   }
 
@@ -306,9 +313,14 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
 
   async function protect(s, pos, m, q) {
     try {
-      const id = await api.placeOrder(accountHash, exitOco({ symbol: pos.symbol, shares: pos.shares, stop: pos.stop, target: pos.target }));
-      rememberExits(pos, id, flattenOrder(await api.getOrder(accountHash, id)));
-      pos.sentStop = pos.stop;
+      // Never place sell orders for shares the account no longer holds (sold by hand, for example).
+      const held = await heldShares(pos.symbol);
+      if (held != null && held < pos.shares) {
+        if (!(held > 0)) { brokerExit(s, pos.symbol, m, q?.c ?? pos.entry, 'sold outside the bot', st.account); say(`${pos.symbol} is no longer in the account (sold outside the bot). Moving on.`, { push: true }); return; }
+        pos.shares = held;
+      }
+      const id = await api.placeOrder(accountHash, exitOco({ symbol: pos.symbol, shares: pos.shares, stop: pos.stop, target: pos.target, gtc: !!(pos.overnight || pos.fromDay) }));
+      await placedExits(pos, id);
     } catch (err) {
       // Can't protect it: get out instead.
       say(`⚠ Couldn't place a stop for ${pos.symbol} (${err.message}). Selling it to be safe.`, { push: true });
@@ -316,7 +328,46 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
     }
   }
 
+  async function heldShares(symbol) {
+    const a = await api.account(accountHash).catch(() => null);
+    if (!a) return null;
+    return (a.positions || []).find((p) => p.instrument?.symbol === symbol)?.longQuantity ?? 0;
+  }
+
+  // Near the close, a winner can stay overnight: swap its day-only stop and target for ones that
+  // stay at Schwab until filled or cancelled. If that fails, sell it like any other day.
+  async function keepOvernight(s, pos, m, q) {
+    if (live) {
+      await cancelExits(pos);
+      const legs = flattenOrder(await api.getOrder(accountHash, pos.exitParentId)).filter((l) => l.instruction === 'SELL');
+      if (legs.some((l) => l.status === 'FILLED')) return checkExits(s, pos, m, q); // it sold meanwhile
+      let id;
+      try {
+        id = await api.placeOrder(accountHash, exitOco({ symbol: pos.symbol, shares: pos.shares, stop: pos.stop, target: pos.target, gtc: true }));
+      } catch (err) {
+        say(`⚠ Couldn't set up ${pos.symbol}'s overnight stop (${err.message}). Selling it today instead.`, { push: true });
+        return flatten(s, pos, m, endOfDayWhy(pos), q, { skipCancel: true });
+      }
+      await placedExits(pos, id);
+    }
+    holdOvernight(s, pos, m, q.c);
+    say(`${live ? '' : '[dry run] '}Keeping ${pos.shares} ${pos.symbol} overnight: up $${((q.c - pos.entry) * pos.shares).toFixed(2)}. Its stop $${pos.stop} and target $${pos.target} stay at Schwab (good till cancelled). Start the bot tomorrow morning: it sells by ${fmtMin(s.rules.flatMin)} at the latest.`, { push: true });
+  }
+
+  // Records a new stop/target pair. The order is already at Schwab, so a failed lookup of its leg ids
+  // must not lead to a sale: cancelExits looks them up again when it needs them.
+  async function placedExits(pos, id) {
+    pos.exitParentId = id;
+    pos.stopOrderId = null;
+    pos.targetOrderId = null;
+    pos.sentStop = pos.stop;
+    try { rememberExits(pos, id, flattenOrder(await api.getOrder(accountHash, id))); } catch { /* looked up again later */ }
+  }
+
   async function cancelExits(pos) {
+    if (live && pos.exitParentId && !pos.stopOrderId && !pos.targetOrderId) {
+      rememberExits(pos, pos.exitParentId, flattenOrder(await api.getOrder(accountHash, pos.exitParentId)));
+    }
     for (const id of [pos.stopOrderId, pos.targetOrderId]) if (id) await safeCancel(id);
   }
 
@@ -344,7 +395,10 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
   // Kill switch: cancel everything and sell what the bot holds.
   async function stopAll(why = 'You stopped the bot.') {
     const s = st.today;
-    if (!s || s.done) return;
+    if (!s || s.done) {
+      if (st.account.carry?.length) say(`Still holding overnight: ${st.account.carry.map((p) => `${p.shares} ${p.symbol}`).join(', ')}. The stop and target stay at Schwab. Start the bot in the morning (it sells by the close), or sell it yourself in thinkorswim.`);
+      return;
+    }
     s.stopped = true;
     const m = nyClock(new Date(now())).minutes;
     const quotes = s.positions.length ? await api.quotes(s.positions.map((p) => p.symbol)).catch(() => ({})) : {};
@@ -368,4 +422,9 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
   }
 
   return { tick, stopAll, state: st, live };
+}
+
+function heldText(holding) {
+  if (!holding?.length) return '';
+  return ` Holding overnight: ${holding.map((h) => `${h.shares} ${h.symbol} (stop $${h.stop}, target $${h.target})`).join(', ')}. Start the bot tomorrow morning: it sells by 3:55pm at the latest.`;
 }

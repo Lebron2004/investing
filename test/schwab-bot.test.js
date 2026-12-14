@@ -51,12 +51,12 @@ const activate = (o) => { o.status = 'WORKING'; for (const c of o.childOrderStra
 const strip = (o) => o && JSON.parse(JSON.stringify(o, (k, v) => (k === 'parent' ? undefined : v)));
 
 const site = { updated: '2026-10-27T12:00:00Z', stocks: [{ symbol: 'ABC', sector: 'Technology', prevClose: 20, atr: 0.8, pBig: 0.6, dollarVol: 1e9 }], etfs: [] };
-const et = (hhmm) => Date.parse(`2026-10-27T${String(Number(hhmm.slice(0, 2)) + 4).padStart(2, '0')}:${hhmm.slice(3)}:00Z`); // EDT
+const et = (hhmm, date = '2026-10-27') => Date.parse(`${date}T${String(Number(hhmm.slice(0, 2)) + 4).padStart(2, '0')}:${hhmm.slice(3)}:00Z`); // EDT
 
 function setup(mode = 'live', rules = {}) {
   const api = new FakeSchwab();
   let time = et('09:35');
-  const clock = { set: (t) => { time = et(t); api.time = time; } };
+  const clock = { set: (t, date) => { time = et(t, date); api.time = time; } };
   clock.set('09:35');
   const state = {};
   const msgs = [], logs = [];
@@ -67,7 +67,7 @@ function setup(mode = 'live', rules = {}) {
   api.q = { ABC: { c: 20, o: 19.9, h: 20.2, l: 19.8 }, SPY: { c: 500, o: 499, h: 501, l: 498 } };
   return { api, clock, runner, state, msgs, logs };
 }
-const at = async (ctx, t, quote) => { ctx.clock.set(t); if (quote) Object.assign(ctx.api.q.ABC, quote); await ctx.runner.tick(); };
+const at = async (ctx, t, quote, date) => { ctx.clock.set(t, date); if (quote) Object.assign(ctx.api.q.ABC, quote); await ctx.runner.tick(); };
 
 test('bracket order JSON matches Schwab\'s 1st-Triggers-OCO format', () => {
   const o = bracketOrder({ symbol: 'SOFI', shares: 6, limit: 15.36, stop: 14.9, target: 16.2 });
@@ -139,7 +139,7 @@ test('live: a buy that does not fill in 90 seconds is cancelled, not chased', as
 });
 
 test('live: sells at market before the close and never sells more than it bought', async () => {
-  const ctx = setup();
+  const ctx = setup('live', { holdWinners: false });
   await at(ctx, '09:35');
   await at(ctx, '10:01', { c: 20.1 });
   await at(ctx, '10:02', { c: 20.25 });
@@ -341,4 +341,129 @@ test('forecasts count as current when built after the last close (weekends inclu
   assert.equal(forecastsCurrent('2026-12-14T21:05:00Z', Date.parse('2026-12-14T21:30:00Z')), true, 'after today\'s close');
   assert.equal(forecastsCurrent('2026-12-14T15:00:00Z', Date.parse('2026-12-14T21:30:00Z')), false);
   assert.equal(forecastsCurrent('garbage', mon11am), false);
+});
+
+// Buys ABC at 20.25 on Tuesday 2026-10-27 (live), returns the position.
+async function boughtABC(ctx) {
+  await at(ctx, '09:35');
+  await at(ctx, '10:01', { c: 20.1 });
+  await at(ctx, '10:02', { c: 20.25 });
+  const pos = ctx.state.today.positions[0];
+  ctx.api.fill(pos.orderId, 20.25);
+  await at(ctx, '10:03', { c: 20.3 });
+  return pos;
+}
+
+test('live: a loser near the close is sold, even with overnight holds on', async () => {
+  const ctx = setup();
+  const pos = await boughtABC(ctx);
+  await at(ctx, '15:55', { c: 20.2 });
+  assert.equal(ctx.api.sent.at(-1).orderType, 'MARKET');
+  ctx.api.fill(pos.flattenOrderId, 20.2);
+  await at(ctx, '15:56', { c: 20.2 });
+  assert.equal(ctx.state.account.trades[0].why, 'end of day');
+});
+
+test('live: a winner is kept overnight with good-till-cancelled exits, then sold by the next close', async () => {
+  const ctx = setup();
+  const pos = await boughtABC(ctx);
+  const dayStop = pos.stopOrderId;
+  await at(ctx, '15:55', { c: 20.4 });
+  assert.equal(ctx.api.orders.get(dayStop).status, 'CANCELED', 'the day-only stop is replaced');
+  const oco = ctx.api.sent.at(-1);
+  assert.equal(oco.orderStrategyType, 'OCO');
+  assert.deepEqual(oco.childOrderStrategies.map((c) => c.duration), ['GOOD_TILL_CANCEL', 'GOOD_TILL_CANCEL']);
+  assert.deepEqual(oco.childOrderStrategies.map((c) => c.orderLegCollection[0].quantity), [pos.shares, pos.shares]);
+  assert.ok(!ctx.api.sent.some((o) => o.orderType === 'MARKET'), 'not sold');
+  assert.ok(ctx.logs.some((l) => /Keeping \d+ ABC overnight/.test(l)));
+  await at(ctx, '16:01', { c: 20.4 });
+  assert.equal(ctx.state.account.carry.length, 1);
+  assert.ok(ctx.logs.some((l) => /Day done: 0 trades.*Holding overnight: \d+ ABC/.test(l)));
+
+  // Wednesday: it's picked back up, watched against the same Schwab orders, and sold at 3:55pm.
+  await at(ctx, '09:35', { c: 20.45 }, '2026-10-28');
+  assert.equal(ctx.state.today.day, '2026-10-28');
+  assert.equal(ctx.state.today.positions[0].symbol, 'ABC');
+  assert.ok(ctx.logs.some((l) => /Still holding \d+ ABC from 2026-10-27/.test(l)));
+  const sentBefore = ctx.api.sent.length;
+  await at(ctx, '11:00', { c: 20.5 }, '2026-10-28');
+  assert.equal(ctx.api.sent.length, sentBefore, 'no new orders while it waits');
+  await at(ctx, '15:55', { c: 20.6 }, '2026-10-28');
+  const sell = ctx.api.sent.at(-1);
+  assert.equal(sell.orderType, 'MARKET', 'never kept a second night');
+  ctx.api.fill(ctx.state.today.positions[0].flattenOrderId, 20.6);
+  await at(ctx, '15:56', { c: 20.6 }, '2026-10-28');
+  const t = ctx.state.account.trades[0];
+  assert.equal(t.boughtOn, '2026-10-27');
+  assert.match(t.why, /held overnight from 2026-10-27/);
+  assert.ok(t.pl > 0);
+});
+
+test('live: a kept position whose stop filled at the open is recorded from Schwab', async () => {
+  const ctx = setup();
+  await boughtABC(ctx);
+  await at(ctx, '15:55', { c: 20.4 });
+  await at(ctx, '16:01', { c: 20.4 });
+  const held = ctx.state.account.carry[0];
+  ctx.api.fill(held.stopOrderId, 19.7); // gapped down through the stop at Wednesday's open
+  await at(ctx, '09:35', { c: 19.7 }, '2026-10-28');
+  const t = ctx.state.account.trades[0];
+  assert.equal(t.why, 'stop-loss');
+  assert.equal(t.exit, 19.7);
+  assert.equal(ctx.state.today.positions.length, 0);
+});
+
+test('live: never places exits for shares that were sold outside the bot', async () => {
+  const ctx = setup();
+  const pos = await boughtABC(ctx);
+  await at(ctx, '15:55', { c: 20.4 });
+  await at(ctx, '16:01', { c: 20.4 });
+  // You sold it yourself in thinkorswim overnight-hours and cancelled its orders.
+  const held = ctx.state.account.carry[0];
+  await ctx.api.cancelOrder('H', held.stopOrderId);
+  ctx.api.held.ABC = 0;
+  const sentBefore = ctx.api.sent.length;
+  await at(ctx, '09:35', { c: 20.4 }, '2026-10-28');
+  assert.equal(ctx.api.sent.length, sentBefore, 'no sell orders for shares it no longer owns');
+  assert.equal(ctx.state.account.trades[0].why, 'sold outside the bot');
+  assert.equal(pos.symbol, 'ABC');
+});
+
+test('the overnight exits are good-till-cancelled only when asked', () => {
+  assert.deepEqual(exitOco({ symbol: 'X', shares: 1, stop: 9, target: 11 }).childOrderStrategies.map((c) => c.duration), ['DAY', 'DAY']);
+  assert.deepEqual(exitOco({ symbol: 'X', shares: 1, stop: 9, target: 11, gtc: true }).childOrderStrategies.map((c) => c.duration), ['GOOD_TILL_CANCEL', 'GOOD_TILL_CANCEL']);
+});
+
+test('live: a lost connection right after placing the overnight stop never leads to a sale', async () => {
+  const ctx = setup();
+  const pos = await boughtABC(ctx);
+  const realGet = ctx.api.getOrder.bind(ctx.api);
+  let failNext = false;
+  const realPlace = ctx.api.placeOrder.bind(ctx.api);
+  ctx.api.placeOrder = async (h, o) => { const id = await realPlace(h, o); if (o.orderStrategyType === 'OCO') failNext = true; return id; };
+  ctx.api.getOrder = async (h, id) => { if (failNext) { failNext = false; throw new Error('fetch failed'); } return realGet(h, id); };
+  await at(ctx, '15:55', { c: 20.4 });
+  assert.ok(!ctx.api.sent.some((o) => o.orderType === 'MARKET'), 'kept, not sold');
+  assert.equal(pos.overnight, true);
+  assert.equal(pos.stopOrderId, null, 'leg ids unknown for now');
+  await at(ctx, '16:01', { c: 20.4 });
+  // Next day at the close: it finds the legs, cancels them, then sells.
+  await at(ctx, '09:35', { c: 20.45 }, '2026-10-28');
+  await at(ctx, '15:55', { c: 20.5 }, '2026-10-28');
+  const gtc = [...ctx.api.orders.values()].filter((o) => o.duration === 'GOOD_TILL_CANCEL');
+  assert.ok(gtc.length === 2 && gtc.every((o) => o.status === 'CANCELED'), 'overnight stop and target cancelled before selling');
+  assert.equal(ctx.api.sent.at(-1).orderType, 'MARKET');
+});
+
+test('restarting on a morning a held stock already sold keeps that day\'s result', async () => {
+  const ctx = setup();
+  await boughtABC(ctx);
+  await at(ctx, '15:55', { c: 20.4 });
+  await at(ctx, '16:01', { c: 20.4 });
+  ctx.api.fill(ctx.state.account.carry[0].stopOrderId, 19.7);
+  await at(ctx, '09:35', { c: 19.7 }, '2026-10-28');
+  const realized = ctx.state.today.realized;
+  assert.ok(realized < 0);
+  const again = createRunner({ api: ctx.api, accountHash: 'H', mode: 'live', state: ctx.state, save: () => {}, getSiteData: async () => site, rules: { startCash: 100 }, now: () => ctx.api.time });
+  assert.equal(again.state.today?.realized, realized, 'the day (and its loss) is kept');
 });
