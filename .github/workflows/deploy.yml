@@ -13,11 +13,13 @@ on:
   workflow_dispatch:
   schedule:
     # Every 15 minutes while the US market is open (9:30am–4pm New York = 13:30–21:00 UTC
-    # across daylight-saving changes), plus one run after the close for final prices.
-    # GitHub can start scheduled runs a few minutes late when it's busy.
-    # Schedules only run on the default branch.
-    - cron: '*/15 13-20 * * 1-5'
-    - cron: '30 22 * * 1-5'
+    # across daylight-saving changes), two runs before the open (fresh news for the bot's morning
+    # picks) and one after the close for final prices.
+    # GitHub delays or drops scheduled runs when it's busy, worst at :00/:15/:30/:45, so these use
+    # odd minutes. Schedules only run on the default branch.
+    - cron: '7,22,37,52 13-20 * * 1-5'
+    - cron: '23 11,12 * * 1-5'
+    - cron: '41 21 * * 1-5'
 
 permissions:
   contents: read
