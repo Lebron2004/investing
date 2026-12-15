@@ -282,6 +282,19 @@ Any of these cancels the bot's open orders, sells what *the bot* bought, and sto
 
 You can also always close a position yourself in thinkorswim. The bot notices and moves on.
 
+## Leave it running all week (optional)
+
+Instead of starting it every morning, double-click **Start AutoPilot (all week).command** once,
+for example on Monday morning. It trades 9:30am–4pm New York time every market day, and waits
+overnight and on weekends until you close the window or press Ctrl+C.
+
+- Keep the Mac **plugged in with the lid open** the whole time.
+- It asks for the Schwab login when it starts if the login would run out within 5 days, so one
+  login covers the week.
+- It doesn't download updates while it runs. Restart it (Ctrl+C, then double-click again) to get them.
+- It doesn't trade in the overnight session (8pm–4am): Schwab's stop-losses only work 9:30am–4pm,
+  trading at night is thin, and the bot's method is built around the opening bell.
+
 ## The weekly login
 
 Schwab's login lasts **7 days**. When you double-click Start AutoPilot and the login has less than a

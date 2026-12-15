@@ -131,13 +131,15 @@ Next steps:
 async function login(args = []) {
   const c = await config();
   const api = client(c);
-  // --if-needed (what Start AutoPilot uses): only ask when the weekly login is gone or runs out within a day,
-  // so it never expires in the middle of a trading day.
-  if (args.includes('--if-needed')) {
+  // --if-needed [days] (what the Start AutoPilot files use): only ask when the weekly login is gone or
+  // runs out within that many days (default 1), so it never expires in the middle of a trading day.
+  const ifNeeded = args.indexOf('--if-needed');
+  if (ifNeeded >= 0) {
+    const within = Math.min(6.5, Math.max(0.1, Number(args[ifNeeded + 1]) || 1));
     await api.loadTokens();
     const left = api.daysLeft();
-    if (left >= 1) { console.log(`Schwab login: OK (${left.toFixed(1)} days left).`); return; }
-    console.log(left > 0 ? `\nYour weekly Schwab login runs out in ${(left * 24).toFixed(0)} hours. Log in again now (takes a minute):` : '\nTime for your weekly Schwab login (Schwab requires it every 7 days):');
+    if (left >= within) { console.log(`Schwab login: OK (${left.toFixed(1)} days left).`); return; }
+    console.log(left > 0 ? `\nYour weekly Schwab login runs out in ${left >= 1 ? `${left.toFixed(1)} days` : `${(left * 24).toFixed(0)} hours`}. Log in again now so it lasts (takes a minute):` : '\nTime for your weekly Schwab login (Schwab requires it every 7 days):');
   }
   console.log(`
 1. Open this link and log in with your normal Schwab username and password:
@@ -244,6 +246,7 @@ async function run(args = []) {
   await logger(sizingText(botRules));
   const startClock = nyClock();
   if (todayOnly && !startClock.weekend && startClock.minutes < 570) await logger(`Waiting for the market to open at 9:30am New York time (${570 - startClock.minutes} minutes). Leave this window open.`);
+  if (!todayOnly) await logger(`All-week mode: it trades 9:30am–4pm New York time every market day and waits overnight and on weekends. Leave this window open, the Mac plugged in and the lid open. Schwab login: ${api.daysLeft() > 0 ? `${api.daysLeft().toFixed(1)} days left` : 'expired'}.`);
   notify(`AutoPilot started (${live ? 'LIVE' : 'dry run'}).`);
 
   let stopping = false;
