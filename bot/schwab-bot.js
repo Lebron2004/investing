@@ -50,6 +50,7 @@ function statusLine(s, hiccups) {
   const waiting = Object.values(s.watch).filter((w) => w.status === 'waiting' && w.orDone && !s.positions.some((p) => p.symbol === w.symbol));
   if (s.halted) parts.push(`no new trades: ${s.halted}`);
   else if (s.rules.pdt && s.pdtUsed >= 3) parts.push('no new trades: day-trade limit (3 in 5 business days) reached');
+  else if (nyClock().minutes >= s.rules.lastEntryMin) parts.push(`no new trades after ${fmtMin(s.rules.lastEntryMin)} (too close to the close)`);
   else if (waiting.length) parts.push(`waiting for a breakout: ${waiting.map((w) => `${w.symbol} above $${(w.orHigh * 1.001 + 0.005).toFixed(2)} (now $${w.last ?? '?'})`).join(', ')}`);
   else if (!s.positions.length) parts.push('nothing left to watch today');
   const pl = s.realized ? ` · today ${s.realized >= 0 ? '+' : '−'}$${Math.abs(s.realized).toFixed(2)}` : '';
