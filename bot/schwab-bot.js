@@ -173,6 +173,7 @@ async function check(args) {
   console.log(`Sizing: ${sizingText(r)}`);
   console.log(`Markets: ${r.allow.length ? `only ${r.allow.join(', ')}` : r.sectors ? r.sectors.join(', ') : 'all sectors'} · loss guards: news ${r.newsGuard ? 'on' : 'off'}, earnings ${r.earningsGuard ? 'on' : 'off'}, market mood ${r.moodGuard ? 'on' : 'off'}`);
   console.log(`Mode: ${c.mode === 'live' ? 'LIVE (real orders)' : 'dry run (no real orders)'}`);
+  if (args.includes('--fractional')) await fractionalCheck(api, hash);
   if (args.includes('--test-order')) {
     const sym = 'F';
     const last = (await api.quotes([sym]))[sym]?.c;
@@ -185,6 +186,30 @@ async function check(args) {
     await sleep(1500);
     console.log(`After cancel: ${(await api.getOrder(hash, id)).status}. ✓ Placing and cancelling orders works.`);
   }
+}
+
+// Would Schwab take a fractional-share order from the bot? Only a preview: nothing is bought.
+async function fractionalCheck(api, hash) {
+  const sym = 'MSFT';
+  const last = (await api.quotes([sym]))[sym]?.c;
+  const qty = 0.01;
+  console.log(`\nAsking Schwab to PREVIEW (not place) a buy of ${qty} share of ${sym} (about $${last ? (last * qty).toFixed(2) : '?'})…`);
+  for (const [label, order] of [
+    ['market order', { orderType: 'MARKET', session: 'NORMAL', duration: 'DAY', orderStrategyType: 'SINGLE', orderLegCollection: [{ instruction: 'BUY', quantity: qty, instrument: { symbol: sym, assetType: 'EQUITY' } }] }],
+    ['limit order', { orderType: 'LIMIT', session: 'NORMAL', duration: 'DAY', orderStrategyType: 'SINGLE', price: last ? Math.round(last * 0.5 * 100) / 100 : 1, orderLegCollection: [{ instruction: 'BUY', quantity: qty, instrument: { symbol: sym, assetType: 'EQUITY' } }] }],
+  ]) {
+    try {
+      const res = await api.previewOrder(hash, order);
+      const v = res?.orderValidationResult || {};
+      const msgs = (k) => (v[k] || []).map((x) => x.message || x.activityMessage || x.validationRuleName || JSON.stringify(x));
+      const qtyBack = res?.orderStrategy?.quantity ?? res?.orderStrategy?.orderLegs?.[0]?.quantity ?? res?.orderStrategy?.orderLegCollection?.[0]?.quantity;
+      console.log(`  Fractional ${label}: ${msgs('rejects').length ? `REJECTED: ${msgs('rejects').join(' | ')}` : `no rejection${qtyBack != null ? ` (Schwab read the quantity as ${qtyBack})` : ''}`}`);
+      for (const k of ['warns', 'reviews', 'alerts', 'accepts']) if (msgs(k).length) console.log(`    ${k}: ${msgs(k).join(' | ')}`);
+    } catch (err) {
+      console.log(`  Fractional ${label}: REJECTED: ${err.message}`);
+    }
+  }
+  console.log('Nothing was bought. Send a screenshot of these lines.');
 }
 
 async function setMode(mode) {

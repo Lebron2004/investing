@@ -150,8 +150,9 @@ export class Schwab {
         if (err instanceof LoginNeeded) throw err;
         // Internet hiccup. Reading data or cancelling is safe to retry; placing an order is not
         // (it may have gone through), so that's reported instead.
-        if (method !== 'POST' && attempt < 2) { await new Promise((r) => setTimeout(r, attempt ? 5000 : 2000)); continue; }
-        throw new NetworkError(`Couldn't reach Schwab (${netReason(err)}) while ${describe(method, path)}${method === 'POST' ? '. The order may or may not have been placed: check thinkorswim.' : '. Will try again.'}`);
+        const placing = method === 'POST' && !path.includes('/previewOrder');
+        if (!placing && attempt < 2) { await new Promise((r) => setTimeout(r, attempt ? 5000 : 2000)); continue; }
+        throw new NetworkError(`Couldn't reach Schwab (${netReason(err)}) while ${describe(method, path)}${placing ? '. The order may or may not have been placed: check thinkorswim.' : '. Will try again.'}`);
       }
       if (res.status === 401 && attempt === 0) { this.tokens.expiresAt = 0; continue; } // token revoked early: refresh once
       if (res.status === 429 && attempt < 3) { await new Promise((r) => setTimeout(r, 2000 * (attempt + 1))); continue; }
@@ -172,6 +173,8 @@ export class Schwab {
     if (!id) throw new Error('Schwab accepted the order but didn\'t return an order number. Check thinkorswim before doing anything else.');
     return id;
   }
+  // Asks Schwab whether it would accept an order, without placing it.
+  async previewOrder(hash, order) { return (await this.request('POST', `/trader/v1/accounts/${hash}/previewOrder`, order)).json; }
   async getOrder(hash, id) { return (await this.request('GET', `/trader/v1/accounts/${hash}/orders/${id}`)).json; }
   async cancelOrder(hash, id) { await this.request('DELETE', `/trader/v1/accounts/${hash}/orders/${id}`); }
 
@@ -210,6 +213,7 @@ const describe = (method, path) => {
   if (p.includes('/quotes')) return 'getting prices';
   if (p.includes('/pricehistory')) return 'getting 5-minute bars';
   if (p.includes('/markets')) return 'checking market hours';
+  if (p.includes('/previewOrder')) return 'previewing an order';
   if (method === 'POST') return 'placing an order';
   if (method === 'DELETE') return 'cancelling an order';
   if (p.includes('/orders/')) return 'checking an order';
