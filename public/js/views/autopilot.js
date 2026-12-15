@@ -133,6 +133,7 @@ function drawRules(form, r, saved = '') {
       <label class="check"><input type="checkbox" name="newsGuard" ${r.newsGuard ? 'checked' : ''}> <span><strong>News guard:</strong> skip stocks with risky headlines in the last 2 days (lawsuits, investigations, downgrades, guidance cuts, stock offerings, recalls, CEO exits) or mostly bad news. Reads Yahoo Finance, Google News (Reuters, Bloomberg, Barron's, MarketWatch…) and, with your Finnhub key, fresh headlines each morning.</span></label>
       <label class="check"><input type="checkbox" name="earningsGuard" ${r.earningsGuard ? 'checked' : ''}> <span><strong>Earnings guard:</strong> skip stocks reporting earnings today or tomorrow. A surprise can jump the price past any stop.</span></label>
       <label class="check"><input type="checkbox" name="holdWinners" ${r.holdWinners ? 'checked' : ''}> <span><strong>Keep winners overnight:</strong> a trade that's in profit at 3:55pm stays open one night, with its stop and target still at the broker, and is sold by the next day's close. On 60 past days this made more than it lost to overnight drops. A stock can open below its stop after bad news, so the loss can be bigger than planned. Losing trades are always sold the same day.</span></label>
+      <label class="check"><input type="checkbox" name="parkOvernight" ${r.parkOvernight ? 'checked' : ''}> <span><strong>Park spare cash overnight</strong> (Schwab bot, margin accounts only): after 3:55pm, cash the bot isn't using goes into small slices of the 5 biggest companies, sold right after the next open. Over the past year that added about 8% on the parked cash, if trading costs stay small; a bad night can lose 2–4%.</span></label>
       <label class="check"><input type="checkbox" name="moodGuard" ${r.moodGuard ? 'checked' : ''}> <span><strong>Market-mood guard:</strong> half-size trades when the market is nervous, and no trades when it's fearful (high VIX "fear gauge", a big S&amp;P drop, or headlines full of recession, rate and selloff fears). <a href="#/news">See today's mood</a>.</span></label>
     </fieldset>
     <fieldset><legend>Big-investor playbook</legend>
@@ -178,7 +179,7 @@ function readRules(form) {
     marketFilter: f.get('marketFilter') === 'on',
     tips: f.getAll('tip'), autoLearn: f.get('autoLearn') === 'on',
     autoSize: f.get('autoSize') === 'on',
-    newsGuard: f.get('newsGuard') === 'on', earningsGuard: f.get('earningsGuard') === 'on', moodGuard: f.get('moodGuard') === 'on', holdWinners: f.get('holdWinners') === 'on',
+    newsGuard: f.get('newsGuard') === 'on', earningsGuard: f.get('earningsGuard') === 'on', moodGuard: f.get('moodGuard') === 'on', holdWinners: f.get('holdWinners') === 'on', parkOvernight: f.get('parkOvernight') === 'on',
   };
 }
 

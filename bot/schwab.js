@@ -42,6 +42,8 @@ export function exitOco({ symbol, shares, stop, target, gtc = false }) {
 }
 
 export const marketSell = ({ symbol, shares }) => single('SELL', symbol, shares, 'MARKET');
+// Partial shares ("Stock Slices") can only be bought and sold with market orders.
+export const marketBuy = ({ symbol, shares }) => single('BUY', symbol, shares, 'MARKET');
 
 // --- Reading order status ---------------------------------------------------------------
 // Every single order inside a (possibly nested) order, with its fill price.
@@ -158,7 +160,7 @@ export class Schwab {
       if (res.status === 429 && attempt < 3) { await new Promise((r) => setTimeout(r, 2000 * (attempt + 1))); continue; }
       const text = await res.text();
       const json = text ? (() => { try { return JSON.parse(text); } catch { return { raw: text }; } })() : null;
-      if (!res.ok) throw new Error(`Schwab ${method} ${path.split('?')[0]} failed (${res.status}): ${json?.message || json?.errors?.[0]?.detail || text.slice(0, 200)}`);
+      if (!res.ok) throw new Error(`Schwab ${method} ${shownPath(path)} failed (${res.status}): ${json?.message || json?.errors?.[0]?.detail || text.slice(0, 200)}`);
       return { json, headers: res.headers, status: res.status };
     }
   }
@@ -208,6 +210,9 @@ const netReason = (err) => {
   const code = err?.cause?.code || err?.code || err?.name;
   return { ENOTFOUND: 'no internet / DNS', ECONNRESET: 'connection reset', ETIMEDOUT: 'timed out', TimeoutError: 'timed out', ECONNREFUSED: 'connection refused', EAI_AGAIN: 'no internet / DNS', UND_ERR_CONNECT_TIMEOUT: 'timed out', UND_ERR_SOCKET: 'connection dropped' }[code] || code || err?.message || 'network error';
 };
+// Error messages show the address without the long account code (it isn't a password, but there's
+// no reason to print it on screen).
+const shownPath = (path) => path.split('?')[0].replace(/(\/accounts\/)[A-Za-z0-9]{20,}/, '$1…');
 const describe = (method, path) => {
   const p = path.split('?')[0];
   if (p.includes('/quotes')) return 'getting prices';

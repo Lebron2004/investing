@@ -231,6 +231,9 @@ async function status() {
   const c = await config();
   const st = await readJson(F.state(c.mode), {});
   const s = st.today;
+  if (st.park) console.log(`Parked overnight (${st.park.day}): ${st.park.legs.filter((l) => !l.done).map((l) => `${l.shares} ${l.symbol}`).join(', ') || 'being sold'}`);
+  if (st.parkStats) console.log(`Overnight parking so far: ${st.parkStats.nights} night(s), ${st.parkStats.pl >= 0 ? '+' : '−'}$${Math.abs(st.parkStats.pl).toFixed(2)}`);
+  if (st.parkOff) console.log(`Overnight parking is off: ${st.parkOff.why}`);
   if (!s) return console.log('No trading day recorded yet.');
   console.log(`${s.day} (${c.mode}): ${s.trades} trade(s), realized ${s.realized >= 0 ? '+' : '−'}$${Math.abs(s.realized).toFixed(2)}${s.halted ? ` · ${s.halted}` : ''}`);
   for (const p of s.positions) console.log(`  holding ${p.shares} ${p.symbol} @ $${p.entry} · stop $${p.stop} · target $${p.target}`);
@@ -341,7 +344,8 @@ async function run(args = []) {
       if (done) {
         const sum = runner.state.account?.days?.at(-1);
         const carry = runner.state.account?.carry || [];
-        await logger(`${done}${sum?.day === now.day ? ` Today: ${sum.trades} trade${sum.trades === 1 ? '' : 's'}, ${sum.pl >= 0 ? '+' : '−'}$${Math.abs(sum.pl).toFixed(2)}.` : ''}${carry.length ? ` Holding overnight: ${carry.map((p) => `${p.shares} ${p.symbol} (stop $${p.stop}, target $${p.target}, kept at Schwab)`).join(', ')}. Start the bot tomorrow morning so it can sell it by 3:55pm.` : ''}`);
+        const parked = (runner.state.park?.legs || []).filter((l) => !l.done).map((l) => l.symbol);
+        await logger(`${done}${sum?.day === now.day ? ` Today: ${sum.trades} trade${sum.trades === 1 ? '' : 's'}, ${sum.pl >= 0 ? '+' : '−'}$${Math.abs(sum.pl).toFixed(2)}.` : ''}${carry.length ? ` Holding overnight: ${carry.map((p) => `${p.shares} ${p.symbol} (stop $${p.stop}, target $${p.target}, kept at Schwab)`).join(', ')}. Start the bot tomorrow morning so it can sell it by 3:55pm.` : ''}${parked.length ? ` Spare cash parked overnight in ${parked.join(', ')}: start the bot tomorrow morning and it sells them right after 9:30am.` : ''}`);
         process.exit(0);
       }
     }

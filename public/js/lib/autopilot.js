@@ -55,6 +55,8 @@ export const DEFAULT_RULES = {
   moodGuard: true,     // trade half size when the market is nervous, sit out when it's fearful
   holdWinners: true,   // keep a trade that's in profit at 3:55pm overnight (one night at most), stop and
                        // target still in place. Tested on 60 past days: it added more than it cost in gaps.
+  parkOvernight: true, // Schwab bot, margin accounts only: after 3:55pm, put spare cash in small slices of
+                       // the biggest companies and sell them at the next open (see bot/runner.js).
   autoLearn: false,    // each morning, use the settings and tips that tested best on recent unseen days
 };
 
@@ -95,6 +97,7 @@ export function normalizeRules(input = {}) {
     earningsGuard: x.earningsGuard !== false,
     moodGuard: x.moodGuard !== false,
     holdWinners: x.holdWinners !== false,
+    parkOvernight: x.parkOvernight !== false,
   };
   r.budget = Math.min(r.budget, r.startCash);
   return r;
