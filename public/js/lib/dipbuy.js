@@ -47,7 +47,7 @@ export function replayDip(series, { from, to = '9999-12-31', startCash = 102, fu
   });
   const days = [...new Set(list.flatMap((s) => s.bars.map((b) => b.day)))].filter((d) => d >= from && d <= to).sort();
   let cash = startCash;
-  const positions = [], trades = [];
+  const positions = [], trades = [], curve = [];
   let peak = startCash, maxDrop = 0, value = startCash;
   for (const day of days) {
     // Sells first (the bounce, or held too long), at today's close.
@@ -85,11 +85,12 @@ export function replayDip(series, { from, to = '9999-12-31', startCash = 102, fu
     value = cash + positions.reduce((t, p) => t + p.shares * p.price, 0);
     peak = Math.max(peak, value);
     maxDrop = Math.max(maxDrop, 1 - value / peak);
+    curve.push([day, r2(value)]);
   }
   const won = trades.filter((t) => t.pl > 0).length;
   return {
     from, to: days.at(-1) ?? null, days: days.length, startCash, cash: r2(cash), value: r2(value), ret: value / startCash - 1,
-    maxDrop, positions: positions.map(({ cost, ...p }) => ({ ...p, pl: r2(p.shares * (p.price - cost)) })), trades, won,
+    maxDrop, positions: positions.map(({ cost, ...p }) => ({ ...p, pl: r2(p.shares * (p.price - cost)) })), trades, won, curve,
   };
 }
 
