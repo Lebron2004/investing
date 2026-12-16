@@ -21,16 +21,13 @@ import { bracketOrder, exitOco, marketSell, marketBuy, flattenOrder, fillPrice, 
 const r2 = (n) => Math.round(n * 100) / 100;
 const ENTRY_TIMEOUT_MS = 90e3; // cancel a buy that hasn't filled in 90 seconds (the price ran away)
 
-// Overnight parking (rules.parkOvernight; margin accounts only). Over the past year, stock prices
-// rose more between the close and the next open than during the day. So after 3:55pm, cash the bot
-// isn't using goes into equal slices of the biggest S&P 500 companies (Schwab "Stock Slices":
-// partial shares, which Schwab only takes as market orders), and they're sold right after the next
-// open, before the day's trading starts. It never uses borrowed money. The companies are picked by
-// size (tightest prices to trade), not by how they did, and any that report earnings soon are skipped.
-export const PARK_NAMES = ['AAPL', 'MSFT', 'NVDA', 'GOOGL', 'AMZN'];
-const PARK_MIN_SLICE = 5; // dollars per company
-const PARK_WAIT_MIN = 10; // in the morning, wait up to 10 minutes for the sales before trading starts
-const floorTo = (n, d) => Math.floor(n * 10 ** d + 1e-9) / 10 ** d;
+// Overnight parking (rules.parkOvernight; margin accounts only). Over the past year the S&P 500 rose
+// more between the close and the next open than during the day. So after 3:55pm, cash the bot isn't
+// using buys whole shares of an S&P 500 fund (SPYM, about $81 a share: a whole share fits a small
+// account, and one fund is steadier overnight than a few single companies). They're sold right after
+// the next open, before the day's trading starts. It never uses borrowed money.
+export const PARK_FUND = 'SPYM';
+const PARK_WAIT_MIN = 10; // in the morning, wait up to 10 minutes for the sale before trading starts
 const clean = (n) => Math.round(n * 1e6) / 1e6;
 const heldIn = (a, symbol) => (a?.positions || []).find((p) => p.instrument?.symbol === symbol)?.longQuantity ?? 0;
 
@@ -148,7 +145,7 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
     }
     if (st.park) await tendPark(clock);
     // After the close-out, park the spare cash overnight (once a day, only with nothing else to do).
-    if (m > s.rules.flatMin && m <= 958 && !s.parkTried && !st.park && !st.parkOff && s.rules.parkOvernight && !s.rules.cashAccount
+    if (m > s.rules.flatMin && m <= 958 && !s.parkTried && !st.park && st.parkOff?.symbol !== PARK_FUND && s.rules.parkOvernight && !s.rules.cashAccount
       && !s.stopped && !(s.rules.moodGuard && s.mood === 'fearful') && s.positions.every((p) => p.overnight)) {
       s.parkTried = true;
       try { await parkCash(s); } catch (err) {
@@ -220,7 +217,6 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
     st.today = newDay(clock.day, watch, dayRules, st.account, { broker: true, mood: data.market?.mood, guarded: newsSkips });
     if (data.market?.mood && dayRules.moodGuard && data.market.mood.level !== 'calm') say(`Market mood: ${data.market.mood.level}. ${data.market.mood.level === 'fearful' ? 'Sitting out today.' : data.market.mood.level === 'nervous' ? 'Half-size trades today.' : ''}`);
     if (pdtUsed != null) st.today.pdtUsed = Math.max(st.today.pdtUsed, pdtUsed);
-    st.today.earningsSoon = recs.filter((r) => r.earningsIn != null && r.earningsIn >= 0 && r.earningsIn <= 2).map((r) => r.symbol);
     for (const p of st.today.positions.filter((x) => x.fromDay)) say(`Still holding ${p.shares} ${p.symbol} from ${p.fromDay} (bought at $${p.entry.toFixed(2)}). Stop $${p.stop}, target $${p.target}. It's sold by ${fmtMin(st.today.rules.flatMin)} today at the latest.`);
     say(`${live ? '' : '[dry run] '}Good morning. Budget $${dayRules.budget.toFixed(2)}${dayRules.autoSize ? ` (all available cash), up to $${(dayRules.budget * dayRules.riskPct).toFixed(2)} risk per trade, stops for the day after −$${dayRules.maxDailyLoss.toFixed(2)}` : ''}. Watching: ${watch.map((r) => r.symbol).join(', ') || 'nothing fits your rules today'}.${forecastsCurrent(data.updated, now()) ? '' : ' (Heads-up: the website hasn\'t updated since before the last close, so the AI\'s picks use older prices.)'}`, { push: true });
   }
@@ -434,8 +430,7 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
 
   // --- Overnight parking -------------------------------------------------------------------
   async function parkCash(s) {
-    const skip = new Set([...(s.earningsSoon || []), ...s.positions.map((p) => p.symbol)]);
-    const names = PARK_NAMES.filter((n) => !skip.has(n));
+    if (s.positions.some((p) => p.symbol === PARK_FUND)) return; // already held overnight as a trade
     let spare, a = null;
     if (live) {
       a = await api.account(accountHash);
@@ -448,46 +443,31 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
       spare = Math.min(avail, owned);
     } else spare = st.account.cash;
     spare = r2(spare * 0.99 - 0.5); // room for the price to tick up before a market order fills
-    const k = Math.min(names.length, Math.floor(spare / PARK_MIN_SLICE));
-    if (k < 1) { log(`Not parking cash tonight: $${Math.max(0, spare).toFixed(2)} spare.`); return; }
-    const quotes = await api.quotes(names.slice(0, k));
-    const legs = names.slice(0, k).filter((n) => quotes[n]?.c > 0).map((symbol) => ({
-      symbol, price: quotes[symbol].c, shares: floorTo(spare / k / quotes[symbol].c, 4), before: live ? heldIn(a, symbol) : 0,
-    })).filter((l) => l.shares > 0);
-    if (!legs.length) return;
-    st.park = { day: s.day, legs };
-    const amount = () => r2(legs.filter((l) => !l.done).reduce((t, l) => t + l.shares * l.price, 0));
+    const q = (await api.quotes([PARK_FUND]))[PARK_FUND];
+    if (!(q?.c > 0)) { log(`Not parking cash tonight: no ${PARK_FUND} price from Schwab.`); return; }
+    const shares = Math.floor(spare / q.c);
+    if (shares < 1) { log(`Not parking cash tonight: $${Math.max(0, spare).toFixed(2)} spare, and one share of ${PARK_FUND} is $${q.c.toFixed(2)}.`); return; }
+    const leg = { symbol: PARK_FUND, price: q.c, shares, before: live ? heldIn(a, PARK_FUND) : 0 };
+    st.park = { day: s.day, legs: [leg] };
+    const what = `${shares} share${shares === 1 ? '' : 's'} of ${PARK_FUND}, an S&P 500 fund (about $${(shares * q.c).toFixed(2)})`;
     if (!live) {
-      for (const l of legs) l.filled = true;
-      say(`[dry run] Would park $${amount().toFixed(2)} of spare cash overnight: ${legs.map((l) => `${l.shares} ${l.symbol}`).join(', ')}. Sold after tomorrow's open.`);
+      leg.filled = true;
+      say(`[dry run] Would park spare cash overnight: ${what}. Sold after tomorrow's open.`);
       return;
     }
-    for (const leg of legs) {
-      try {
-        leg.buyId = await placeParkBuy(leg);
-      } catch (err) {
-        if (err instanceof LoginNeeded) throw err;
-        if (err instanceof NetworkError) { leg.uncertain = true; say(`⚠ Parking ${leg.symbol}: ${err.message}`, { push: true }); break; }
-        leg.done = true;
-        leg.rejected = err.message.replace(/^Schwab \S+ \S+ failed \(\d+\): /, '');
-        if (leg === legs[0]) break; // if Schwab won't take the first one, it won't take the rest
-      }
-    }
-    for (const l of legs) if (!l.buyId && !l.uncertain) l.done = true;
-    if (legs.every((l) => l.done)) return finishPark();
-    say(`Parking $${amount().toFixed(2)} of spare cash overnight in ${legs.filter((l) => !l.done).map((l) => l.symbol).join(', ')} (partial shares, market orders). They're sold right after tomorrow's open, before trading starts.`, { push: true });
-  }
-
-  async function placeParkBuy(leg) {
     try {
-      return await api.placeOrder(accountHash, marketBuy({ symbol: leg.symbol, shares: leg.shares }));
+      leg.buyId = await api.placeOrder(accountHash, marketBuy({ symbol: PARK_FUND, shares }));
     } catch (err) {
-      // Turned down (not placed): if it's about the decimals, try once with 2 (0.01 share works).
-      const two = floorTo(leg.shares, 2);
-      if (!/failed \(400\)/.test(err.message) || !(two > 0) || two === leg.shares) throw err;
-      leg.shares = two;
-      return api.placeOrder(accountHash, marketBuy({ symbol: leg.symbol, shares: two }));
+      if (err instanceof LoginNeeded) throw err;
+      if (!(err instanceof NetworkError)) {
+        Object.assign(leg, { done: true, rejected: err.message.replace(/^Schwab \S+ \S+ failed \(\d+\): /, '') });
+        return finishPark();
+      }
+      leg.uncertain = true; // it may or may not have gone through: the morning checks the account
+      say(`⚠ Parking ${PARK_FUND}: ${err.message}`, { push: true });
+      return;
     }
+    say(`Parking spare cash overnight: ${what}. It's sold right after tomorrow's open, before trading starts.`, { push: true });
   }
 
   // Confirms the parking buys, sells last night's shares, and reports when it's all done.
@@ -528,7 +508,7 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
       } catch (err) {
         if (err instanceof LoginNeeded) throw err;
         leg.done = true;
-        if (!(err instanceof NetworkError)) st.parkOff = { day: p.day, why: `Schwab wouldn't sell a partial share: ${err.message}` };
+        if (!(err instanceof NetworkError)) st.parkOff = { day: p.day, symbol: leg.symbol, why: `Schwab wouldn't sell ${leg.symbol}: ${err.message}` };
         say(`⚠ Couldn't sell the parked ${leg.symbol} (${err.message}). Sell ${qty} ${leg.symbol} yourself in the Schwab app${err instanceof NetworkError ? ' if it\'s still there' : ''}.`, { push: true });
       }
     }
@@ -568,8 +548,8 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
     st.park = null;
     const tried = p.legs.filter((l) => l.buyId || l.uncertain || l.rejected);
     if (tried.length && tried.every((l) => l.rejected)) {
-      st.parkOff = { day: p.day, why: tried[0].rejected };
-      say(`Schwab turned down the partial-share buy (${tried[0].rejected}). Nothing was bought, and overnight parking is now off. Day trading isn't affected.`, { push: true });
+      st.parkOff = { day: p.day, symbol: tried[0].symbol, why: tried[0].rejected };
+      say(`Schwab turned down the ${tried[0].symbol} buy (${tried[0].rejected}). Nothing was bought, and overnight parking is now off. Day trading isn't affected.`, { push: true });
       return;
     }
     const sold = p.legs.filter((l) => l.sold && l.sellPrice > 0 && l.price > 0);

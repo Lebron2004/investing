@@ -469,10 +469,10 @@ test('restarting on a morning a held stock already sold keeps that day\'s result
 });
 
 // --- Overnight parking (margin accounts) ---
-const BIG = { AAPL: 200, MSFT: 400, NVDA: 100, GOOGL: 250, AMZN: 200 };
+const FUND = 81; // SPYM, an S&P 500 fund
 function margin(ctx) {
   const { api } = ctx;
-  for (const [s, c] of Object.entries(BIG)) api.q[s] = { c, o: c, h: c, l: c };
+  api.q.SPYM = { c: FUND, o: FUND, h: FUND, l: FUND };
   const value = (s, n) => n * (api.q[s]?.c ?? 20);
   api.account = async () => ({
     type: 'MARGIN',
@@ -484,99 +484,113 @@ function margin(ctx) {
 const parkBuys = (api) => [...api.orders.values()].filter((o) => o.orderType === 'MARKET' && o.orderLegCollection[0].instruction === 'BUY');
 const marketSells = (api) => [...api.orders.values()].filter((o) => o.orderType === 'MARKET' && o.orderLegCollection[0].instruction === 'SELL');
 
-test('live, margin: spare cash is parked in partial shares after the close and sold after the next open, before trading', async () => {
+test('live, margin: spare cash buys whole shares of an S&P 500 fund after the close, sold after the next open, before trading', async () => {
   const ctx = margin(setup());
-  ctx.api.held.MSFT = 2; // shares you owned before: never sold by the parking
-  ctx.api.cash = 100;
+  ctx.api.held.SPYM = 2; // shares you owned before: never sold by the parking
+  ctx.api.cash = 200;
   await at(ctx, '09:35');
   await at(ctx, '15:55');
   assert.equal(parkBuys(ctx.api).length, 0, 'not before the close-out');
   await at(ctx, '15:56');
   const buys = parkBuys(ctx.api);
-  assert.deepEqual(buys.map((o) => o.orderLegCollection[0].instrument.symbol), ['AAPL', 'MSFT', 'NVDA', 'GOOGL', 'AMZN']);
-  assert.ok(buys.every((o) => o.quantity > 0 && o.quantity < 1 && o.duration === 'DAY'), 'partial shares, market orders');
-  const spent = buys.reduce((t, o) => t + o.quantity * BIG[o.orderLegCollection[0].instrument.symbol], 0);
-  assert.ok(spent <= 99 && spent > 95, `uses the spare cash, never more (spent ${spent})`);
-  assert.ok(ctx.msgs.some((m) => /Parking \$\d+\.\d\d of spare cash overnight in AAPL, MSFT, NVDA, GOOGL, AMZN/.test(m)));
-  for (const o of buys) ctx.api.fill(o.orderId, BIG[o.orderLegCollection[0].instrument.symbol]);
+  assert.equal(buys.length, 1);
+  assert.equal(buys[0].orderLegCollection[0].instrument.symbol, 'SPYM');
+  assert.equal(buys[0].quantity, 2, 'whole shares, only what the spare cash covers');
+  assert.ok(ctx.msgs.some((m) => /Parking spare cash overnight: 2 shares of SPYM, an S&P 500 fund \(about \$162\.00\)/.test(m)));
+  ctx.api.fill(buys[0].orderId, FUND);
   await at(ctx, '15:57');
-  assert.equal(parkBuys(ctx.api).length, 5, 'parks once');
+  assert.equal(parkBuys(ctx.api).length, 1, 'parks once');
   await at(ctx, '16:01');
-  assert.ok(ctx.msgs.some((m) => /Day done: 0 trades.*Parked overnight: AAPL, MSFT, NVDA, GOOGL, AMZN/.test(m)));
+  assert.ok(ctx.msgs.some((m) => /Day done: 0 trades.*Parked overnight: SPYM/.test(m)));
 
-  // Next morning, prices 1% higher: sold first; the day starts once the cash is back.
-  for (const [s, c] of Object.entries(BIG)) ctx.api.q[s] = { c: c * 1.01, o: c * 1.01, h: c * 1.01, l: c * 1.01 };
+  // Next morning, 1% higher: sold first; the day starts once the cash is back.
+  ctx.api.q.SPYM = { c: FUND * 1.01, o: FUND * 1.01, h: FUND * 1.01, l: FUND * 1.01 };
   await at(ctx, '09:30', null, '2026-10-28');
   const sells = marketSells(ctx.api);
-  assert.equal(sells.length, 5);
-  assert.equal(ctx.state.today, null, 'trading waits for the sales');
-  const msftBuy = buys.find((o) => o.orderLegCollection[0].instrument.symbol === 'MSFT');
-  assert.equal(sells.find((o) => o.orderLegCollection[0].instrument.symbol === 'MSFT').quantity, msftBuy.quantity, 'only the parked MSFT');
-  for (const o of sells) ctx.api.fill(o.orderId, ctx.api.q[o.orderLegCollection[0].instrument.symbol].c);
+  assert.equal(sells.length, 1);
+  assert.equal(sells[0].quantity, 2, 'only the parked shares');
+  assert.equal(ctx.state.today, null, 'trading waits for the sale');
+  ctx.api.fill(sells[0].orderId, FUND * 1.01);
   await at(ctx, '09:31', null, '2026-10-28');
   assert.equal(ctx.state.park, null);
   assert.equal(ctx.state.today.day, '2026-10-28');
-  assert.ok(Math.abs(ctx.api.held.MSFT - 2) < 1e-9 && Math.abs(ctx.api.held.AAPL) < 1e-9);
+  assert.equal(ctx.api.held.SPYM, 2, 'your own shares are still there');
   assert.equal(ctx.state.parkStats.nights, 1);
-  assert.ok(ctx.state.parkStats.pl > 0.9 && ctx.state.parkStats.pl < 1);
-  assert.ok(ctx.msgs.some((m) => /Sold last night's parked shares \(AAPL, MSFT, NVDA, GOOGL, AMZN\): \+\$0\.9\d/.test(m)));
-  assert.ok(ctx.state.today.rules.budget > 99, 'today\'s budget includes the parked cash');
+  assert.equal(ctx.state.parkStats.pl, 1.62);
+  assert.ok(ctx.msgs.some((m) => /Sold last night's parked shares \(SPYM\): \+\$1\.62\. All 1 night parked so far: \+\$1\.62/.test(m)));
 });
 
-test('parking: only cash the account owns, never with a cash account, and skips earnings', async () => {
+test('parking: only cash the account owns, never with a cash account or less than one share', async () => {
   const cash = setup(); // a CASH account: money from the morning sale wouldn't be settled for trading
-  for (const [s, c] of Object.entries(BIG)) cash.api.q[s] = { c, o: c, h: c, l: c };
+  cash.api.q.SPYM = { c: FUND, o: FUND, h: FUND, l: FUND };
   await at(cash, '09:35');
   await at(cash, '15:56');
   assert.equal(parkBuys(cash.api).length, 0);
 
-  // A winner held overnight: only the cash left beside it is parked, and earnings names are skipped.
+  // A winner held overnight: only the cash left beside it counts.
   const ctx = margin(setup());
   await boughtABC(ctx);
-  ctx.state.today.earningsSoon = ['NVDA'];
   await at(ctx, '15:55', { c: 20.4 });
   await at(ctx, '15:56', { c: 20.4 });
-  const buys = parkBuys(ctx.api);
-  assert.ok(!buys.some((o) => o.orderLegCollection[0].instrument.symbol === 'NVDA'));
-  const spent = buys.reduce((t, o) => t + o.quantity * BIG[o.orderLegCollection[0].instrument.symbol], 0);
-  assert.ok(buys.length > 0 && spent <= ctx.api.cash, `never borrows (spent ${spent} of ${ctx.api.cash})`);
+  assert.ok(ctx.api.cash < FUND && parkBuys(ctx.api).length === 0, `$${ctx.api.cash.toFixed(2)} left: no share fits, nothing borrowed`);
+
+  const more = margin(setup());
+  more.api.cash = 200;
+  await boughtABC(more);
+  await at(more, '15:55', { c: 20.4 });
+  await at(more, '15:56', { c: 20.4 });
+  const buys = parkBuys(more.api);
+  assert.equal(buys.length, 1);
+  assert.ok(buys[0].quantity * FUND <= more.api.cash, 'only the cash beside the held stock');
 });
 
-test('parking: if Schwab turns the partial-share buy down, nothing is bought and parking turns off', async () => {
+test('parking: if Schwab turns the buy down, nothing is bought and parking turns off', async () => {
   const ctx = margin(setup());
+  ctx.state.parkOff = { day: '2026-10-20', why: 'an older partial-share refusal' }; // from before: doesn't block the fund
   const place = ctx.api.placeOrder.bind(ctx.api);
   let tries = 0;
   ctx.api.placeOrder = async (h, o) => {
-    if (o.orderType === 'MARKET' && o.orderLegCollection[0].instruction === 'BUY') { tries++; throw new Error('Schwab POST /trader/v1/accounts/…/orders failed (400): Fractional orders are not supported'); }
+    if (o.orderType === 'MARKET' && o.orderLegCollection[0].instruction === 'BUY') { tries++; throw new Error('Schwab POST /trader/v1/accounts/…/orders failed (400): Not allowed'); }
     return place(h, o);
   };
   await at(ctx, '09:35');
   await at(ctx, '15:56');
-  assert.equal(tries, 2, 'one retry with 2 decimals, then stop');
-  assert.match(ctx.state.parkOff.why, /not supported/);
-  assert.ok(ctx.msgs.some((m) => /turned down the partial-share buy.*parking is now off/.test(m)));
+  assert.equal(tries, 1);
+  assert.deepEqual([ctx.state.parkOff.symbol, ctx.state.parkOff.why], ['SPYM', 'Not allowed']);
+  assert.ok(ctx.msgs.some((m) => /turned down the SPYM buy \(Not allowed\).*parking is now off/.test(m)));
   assert.equal(ctx.state.park, null);
   await at(ctx, '09:35', null, '2026-10-28');
   await at(ctx, '15:56', null, '2026-10-28');
-  assert.equal(tries, 2, 'not tried again');
+  assert.equal(tries, 1, 'not tried again');
 });
 
 test('parking: a buy still waiting in the morning is cancelled; stopping the bot sells parked shares', async () => {
   const ctx = margin(setup());
   await at(ctx, '09:35');
   await at(ctx, '15:56');
-  const buys = parkBuys(ctx.api);
-  for (const o of buys.slice(1)) ctx.api.fill(o.orderId, BIG[o.orderLegCollection[0].instrument.symbol]);
+  const [buy] = parkBuys(ctx.api);
   await at(ctx, '09:30', null, '2026-10-28');
-  assert.equal(ctx.api.orders.get(String(buys[0].orderId)).status, 'CANCELED', 'never filled: cancelled, nothing to sell');
-  assert.equal(marketSells(ctx.api).length, 4);
+  assert.equal(ctx.api.orders.get(String(buy.orderId)).status, 'CANCELED', 'never filled: cancelled, nothing to sell');
+  assert.equal(marketSells(ctx.api).length, 0);
+  assert.equal(ctx.state.park, null);
+  assert.equal(ctx.state.today.day, '2026-10-28', 'trading starts');
 
   const stop = margin(setup());
   await at(stop, '09:35');
   await at(stop, '15:56');
-  for (const o of parkBuys(stop.api)) stop.api.fill(o.orderId, BIG[o.orderLegCollection[0].instrument.symbol]);
+  stop.api.fill(parkBuys(stop.api)[0].orderId, FUND);
   await stop.runner.stopAll('You stopped the bot.');
-  assert.equal(marketSells(stop.api).length, 5, 'the kill switch sells them too');
+  assert.equal(marketSells(stop.api).length, 1, 'the kill switch sells it too');
+});
+
+test('parking: last night\'s part-shares (older version) are still sold in the morning', async () => {
+  const ctx = margin(setup());
+  ctx.api.q.MSFT = { c: 400, o: 400, h: 400, l: 400 };
+  ctx.api.held.MSFT = 0.05;
+  ctx.state.park = { day: '2026-10-27', legs: [{ symbol: 'MSFT', price: 400, shares: 0.05, before: 0, filled: true, buyId: 'X' }] };
+  await at(ctx, '09:30', null, '2026-10-28');
+  const [sell] = marketSells(ctx.api);
+  assert.equal(sell.quantity, 0.05);
 });
 
 test('dry run: shows what parking would do without sending orders', async () => {
@@ -584,7 +598,7 @@ test('dry run: shows what parking would do without sending orders', async () => 
   await at(ctx, '09:35');
   await at(ctx, '15:56');
   assert.equal(ctx.api.sent.length, 0);
-  assert.ok(ctx.logs.some((l) => /\[dry run\] Would park \$\d+\.\d\d of spare cash overnight: [\d.]+ AAPL/.test(l)));
+  assert.ok(ctx.logs.some((l) => /\[dry run\] Would park spare cash overnight: 1 share of SPYM/.test(l)));
   await at(ctx, '09:30', null, '2026-10-28');
   assert.equal(ctx.state.park, null);
   assert.ok(ctx.logs.some((l) => /\[dry run\] Sold last night's parked shares/.test(l)));

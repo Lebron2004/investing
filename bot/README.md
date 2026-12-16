@@ -143,16 +143,15 @@ for the Schwab bot**, and save the file as `bot/rules.json`.
   bot the next morning: it watches it and sells it by 3:55pm at the latest. Stops only trigger
   during market hours, so a stock that opens below its stop is sold at the opening price.
 - **Spare cash is parked overnight** (margin accounts only; on by default, turn "Park spare cash
-  overnight" off on the AutoPilot page to stop it). After 3:55pm, the cash the bot isn't using goes
-  into equal slices of the 5 biggest companies (Apple, Microsoft, Nvidia, Alphabet, Amazon) as
-  partial shares, and they're sold right after the next open, before the day's trading starts.
-  Over the past year, holding those 5 from each close to the next open made about +8% on the parked
-  cash with small trading costs (about nothing if costs were a few times higher). That's small money
-  at $100, and a bad night can lose 2–4%.
-  It only uses cash the account owns (never borrowed money), never sells shares you owned before,
-  skips a company reporting earnings soon, and sits out on fearful days. If Schwab turns down the
-  partial-share order, it says so and stops trying. Start the bot the next morning so it can sell them
-  (or sell them yourself in the Schwab app).
+  overnight" off on the AutoPilot page to stop it). After 3:55pm, the cash the bot isn't using buys
+  whole shares of **SPYM**, an S&P 500 fund (about $81 a share), and they're sold right after the
+  next open, before the day's trading starts. Over the past year, holding SPYM from each close to
+  the next open made about +10% after trading costs; its worst night was −2.2%. That's small money
+  at $100 (one share), and it skips a night when less than one share's worth of cash is free (for
+  example while a winner is held overnight). It only uses cash the account owns (never borrowed money),
+  never sells shares you owned before, and sits out on fearful days. If Schwab turns the order
+  down, it says so and stops trying. Start the bot the next morning so it can sell them (or sell
+  them yourself in the Schwab app).
 - After the daily loss limit, or any error talking to Schwab, it **stops opening new trades**
   for the day.
 - **Loss guards** (on by default, set on the AutoPilot page):
