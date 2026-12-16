@@ -325,6 +325,9 @@ const clock = nyClock();
 // for past days, so a missed or late build loses nothing. A day counts once its close is final.
 {
   const DIP_START = '2026-12-16', DIP_CASH = 102;
+  // A second pretend account: $1,000 in funds + stocks, always 3 at a time (the version to use once
+  // the real account grows to about $1,000).
+  const BIG = { startCash: 1000, slots: 3 };
   const dayOf = (c) => new Date(c.t).toISOString().slice(0, 10);
   const final = (c) => dayOf(c) < clock.day || clock.weekend || clock.minutes >= 975;
   const series = UNIVERSE.filter((u) => loaded.has(u.symbol)).map((u) => ({
@@ -340,11 +343,12 @@ const clock = nyClock();
     updated: manifest.updated, source: demoOnly ? 'demo' : 'live', start: DIP_START, startCash: DIP_CASH, lastDay,
     funds: keep(replayDip(series, { from: DIP_START, startCash: DIP_CASH, funds: true })),
     all: keep(replayDip(series, { from: DIP_START, startCash: DIP_CASH })),
+    big: keep(replayDip(series, { from: DIP_START, ...BIG })),
     spy: spyFrom && lastDay >= DIP_START ? { from: spyFrom.day, ret: spy.at(-1).close / spyFrom.close - 1 } : null,
-    lastYear: yearAgo ? { from: yearAgo, funds: summary(replayDip(series, { from: yearAgo, startCash: DIP_CASH, funds: true })), all: summary(replayDip(series, { from: yearAgo, startCash: DIP_CASH })) } : null,
+    lastYear: yearAgo ? { from: yearAgo, funds: summary(replayDip(series, { from: yearAgo, startCash: DIP_CASH, funds: true })), all: summary(replayDip(series, { from: yearAgo, startCash: DIP_CASH })), big: summary(replayDip(series, { from: yearAgo, ...BIG })) } : null,
     signals: lastDay ? { funds: dipSignals(series, lastDay, { funds: true }).slice(0, 5), all: dipSignals(series, lastDay).slice(0, 5) } : null,
   }));
-  console.log(`Dip-buy paper test: through ${lastDay}, funds only $${DIP_CASH} → see data/dipbuy.json`);
+  console.log(`Dip-buy paper test: through ${lastDay}, pretend $${DIP_CASH} and $${BIG.startCash} accounts → see data/dipbuy.json`);
 }
 
 // AutoPilot replay data: 5-minute bars for recent sessions (kept in .cache between runs so the

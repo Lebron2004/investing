@@ -39,8 +39,9 @@ export function dipIndicators(closes, rules = DIP_RULES) {
  * Runs the strategy day by day on past closes, like a paper account would have traded it.
  * series: [{ symbol, fund, bars: [{ day: 'YYYY-MM-DD', close }] }] (oldest first).
  * from/to: the first and last day it may trade. funds: true = only funds (ETFs).
+ * slots: how many things it may hold at once (default: by account size, see slotsFor).
  */
-export function replayDip(series, { from, to = '9999-12-31', startCash = 102, funds = false, rules = DIP_RULES } = {}) {
+export function replayDip(series, { from, to = '9999-12-31', startCash = 102, funds = false, slots = null, rules = DIP_RULES } = {}) {
   const list = series.filter((s) => !funds || s.fund).map((s) => {
     const closes = s.bars.map((b) => b.close);
     return { ...s, closes, at: new Map(s.bars.map((b, i) => [b.day, i])), ...dipIndicators(closes, rules) };
@@ -66,7 +67,7 @@ export function replayDip(series, { from, to = '9999-12-31', startCash = 102, fu
     }
     // Buys: the deepest drops among things still in an uptrend, as many as there are free slots.
     value = cash + positions.reduce((t, p) => t + p.shares * p.price, 0);
-    let free = slotsFor(value) - positions.length;
+    let free = (slots ?? slotsFor(value)) - positions.length;
     if (free > 0) {
       const picks = list
         .map((s) => ({ s, i: s.at.get(day) }))

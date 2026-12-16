@@ -193,13 +193,13 @@ function drawDip(el, d) {
   const day = (x) => new Date(`${x}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
   const signed = (n) => `${n >= 0 ? '+' : '−'}${money(Math.abs(n))}`;
   const intro = `<h2>Dip-buy paper test <span class="badge flat">Paper money</span></h2>
-    <p class="small">Wall Street's <strong>RSI-2 dip buy</strong>, tried with ${money(d?.startCash ?? 102)} of pretend money before it touches your real account. It buys something in an uptrend (above its 200-day average) right after a sharp 1–2 day drop, and sells when it closes back above its 5-day average (usually 3–4 days later) or after 10 days. Trades at the close, whole shares. Your real Schwab bot keeps day trading meanwhile.</p>`;
+    <p class="small">Wall Street's <strong>RSI-2 dip buy</strong>, tried with ${money(d?.startCash ?? 102)} of pretend money before it touches your real account. It buys something in an uptrend (above its 200-day average) right after a sharp 1–2 day drop, and sells when it closes back above its 5-day average (usually 3–4 days later) or after 10 days. Trades at the close, whole shares. A second pretend account starts with <strong>$1,000</strong> in funds + stocks and holds 3 at a time: the version to use once the real account grows. Your real Schwab bot keeps day trading meanwhile.</p>`;
   if (d === undefined) { el.innerHTML = `${intro}<p class="small muted">Loading…</p>`; return; }
   if (!d) { el.innerHTML = `${intro}<p class="small muted">The first results appear after the next market close, once the website updates.</p>`; return; }
   const acct = (label, r) => {
     const held = r.positions.map((p) => `<strong>${esc(p.symbol)}</strong> ${p.shares} sh bought ${money(p.entry)} on ${day(p.day)}, now ${money(p.price)} (<span class="${toneOf(p.pl)}">${signed(p.pl)}</span>)`).join('<br>');
     const recent = r.trades.slice(-6).reverse().map((t) => `<li><strong>${esc(t.symbol)}</strong> ${day(t.buyDay)} → ${day(t.sellDay)}: <span class="${toneOf(t.pl)}">${signed(t.pl)}</span> <span class="muted">(${esc(t.why)})</span></li>`).join('');
-    return `<div><h3>${label}</h3>
+    return `<div><h3>${label} <span class="muted small">from ${money(r.startCash ?? d.startCash)}</span></h3>
       <div class="big-stats four">
         <div><span class="label">Paper value</span><span class="value ${toneOf(r.ret)}">${money(r.value)}</span><span class="sub">${pct(r.ret, 1, true)} since ${day(d.start)}</span></div>
         <div><span class="label">Trades</span><span class="value">${r.trades.length}</span><span class="sub">${r.trades.length ? `${r.won} won` : 'none closed yet'}</span></div>
@@ -211,9 +211,9 @@ function drawDip(el, d) {
   const ly = d.lastYear;
   el.innerHTML = `${intro}
     <p class="small muted">Results through the close of ${d.lastDay ? day(d.lastDay) : '—'}${d.spy ? ` · S&amp;P 500 over the same days: ${pct(d.spy.ret, 1, true)}` : ''}${d.source === 'demo' ? ' · <strong>demo data</strong>' : ''}</p>
-    <div class="ap-grid">${acct('Funds only', d.funds)}${acct('Funds + stocks', d.all)}</div>
+    <div class="ap-grid${d.big ? ' three' : ''}">${acct('Funds only', d.funds)}${acct('Funds + stocks', d.all)}${d.big ? acct('Funds + stocks, 3 at a time', d.big) : ''}</div>
     <p class="small"><strong>Dips at the last close:</strong> funds: ${sig(d.signals?.funds)} · all: ${sig(d.signals?.all)}</p>
-    ${ly ? `<p class="small muted">Same rules over the past 12 months (a test on past prices, not paper trades): funds only ${pct(ly.funds.ret, 0, true)} (${ly.funds.trades} trades, ${ly.funds.won} won, worst drop ${pct(-ly.funds.maxDrop, 0)}), funds + stocks ${pct(ly.all.ret, 0, true)} (worst drop ${pct(-ly.all.maxDrop, 0)}). Over 5 years, funds only made +50% with a worst drop of −11%.</p>` : ''}`;
+    ${ly ? `<p class="small muted">Same rules over the past 12 months (a test on past prices, not paper trades): funds only ${pct(ly.funds.ret, 0, true)} (${ly.funds.trades} trades, ${ly.funds.won} won, worst drop ${pct(-ly.funds.maxDrop, 0)}), funds + stocks ${pct(ly.all.ret, 0, true)} (worst drop ${pct(-ly.all.maxDrop, 0)})${ly.big ? `, $1,000 in funds + stocks ${pct(ly.big.ret, 0, true)} (worst drop ${pct(-ly.big.maxDrop, 0)})` : ''}. Over 5 years, funds only made +50% with a worst drop of −11%.</p>` : ''}`;
 }
 
 function drawStatus(el, st) {

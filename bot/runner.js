@@ -603,7 +603,8 @@ export function dipText(d) {
   const day = (x) => new Date(`${x}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
   const pc = (x) => `${x >= 0 ? '+' : '−'}${Math.abs(x * 100).toFixed(1)}%`;
   const one = (label, r) => `${label} $${r.value.toFixed(2)} (${pc(r.ret)}, ${r.trades.length} trade${r.trades.length === 1 ? '' : 's'}${r.trades.length ? `, ${r.won} won` : ''}${r.positions.length ? `, holding ${r.positions.map((p) => p.symbol).join(', ')}` : ''})`;
-  return `Dip-buy paper test (pretend $${d.startCash} since ${day(d.start)}, through ${day(d.lastDay)}'s close): ${one('funds only', d.funds)}; ${one('funds + stocks', d.all)}${d.spy ? `; S&P 500 ${pc(d.spy.ret)}` : ''}. Paper only: your real money keeps day trading.`;
+  const big = d.big ? `; pretend $${d.big.startCash.toLocaleString('en-US')} in funds + stocks: ${one('', d.big).trim()}` : '';
+  return `Dip-buy paper test (pretend $${d.startCash} since ${day(d.start)}, through ${day(d.lastDay)}'s close): ${one('funds only', d.funds)}; ${one('funds + stocks', d.all)}${big}${d.spy ? `; S&P 500 ${pc(d.spy.ret)}` : ''}. Paper only: your real money keeps day trading.`;
 }
 
 function parkText(park, day) {

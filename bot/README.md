@@ -285,7 +285,9 @@ Go back with `node bot/schwab-bot.js dryrun`.
 
 Each time the bot starts (and each new day in all-week mode) it prints one line about the
 **dip-buy paper test**: Wall Street's RSI-2 dip-buying strategy, tried with $102 of pretend money
-since Dec 16, 2026 (funds only, and funds + stocks). The website works it out after each close
+since Dec 16, 2026 (funds only, and funds + stocks), plus a second pretend account with $1,000 in
+funds + stocks holding 3 at a time (the version to use once the real account grows to about
+$1,000). The website works it out after each close
 from real closing prices; the full details are on the website's AutoPilot page. It's paper only:
 nothing is bought or sold, and your real money keeps day trading.
 

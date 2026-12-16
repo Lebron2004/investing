@@ -720,7 +720,8 @@ body.compact-mode .container { padding: 10px 10px 20px; }
 @keyframes ap-pulse { 50% { box-shadow: 0 0 0 7px transparent; } }
 .ap-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
 .ap-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
-@media (max-width: 900px) { .ap-grid { grid-template-columns: 1fr; } }
+.ap-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 900px) { .ap-grid, .ap-grid.three { grid-template-columns: 1fr; } }
 #ap-rules fieldset { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px 12px; margin: 0 0 12px; }
 #ap-rules legend { font-weight: 600; padding: 0 6px; }
 #ap-rules .hint { display: block; font-weight: 400; }
