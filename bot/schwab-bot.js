@@ -17,7 +17,7 @@ import { readFile, writeFile, appendFile, mkdir, rm, access } from 'node:fs/prom
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
 import { Schwab, LoginNeeded } from './schwab.js';
-import { createRunner } from './runner.js';
+import { createRunner, dipText } from './runner.js';
 import { normalizeRules, DEFAULT_RULES, fmtMin } from '../public/js/lib/autopilot.js';
 import { nyClock } from '../public/js/lib/daytrade.js';
 
@@ -299,6 +299,10 @@ async function run(args = []) {
     if (clock.day !== lastDay) {
       lastDay = clock.day;
       await rm(F.stop, { force: true }); // a new day clears yesterday's stop request
+      try { // the dip-buy paper test's latest results (paper only; nothing is traded)
+        const r = await fetch(`${c.siteUrl}/data/dipbuy.json?t=${Date.now()}`, { cache: 'no-store' });
+        await logger(dipText(r.ok ? await r.json() : null));
+      } catch { /* offline: skip it today */ }
       const left = api.daysLeft();
       if (left > 0 && left < 1.5) { await logger(`⚠ Schwab login expires in ${(left * 24).toFixed(0)} hours. Run: node bot/schwab-bot.js login`); notify(`Log in to Schwab again soon (expires in ${(left * 24).toFixed(0)}h): node bot/schwab-bot.js login`); }
     }

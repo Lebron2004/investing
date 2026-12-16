@@ -597,6 +597,15 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
   return { tick, stopAll, state: st, live };
 }
 
+// One line about the dip-buy paper test (the website's data/dipbuy.json), shown when the bot starts.
+export function dipText(d) {
+  if (!d?.funds || !d.lastDay || d.lastDay < d.start) return 'Dip-buy paper test: the first results come after the next close (the website works them out each evening).';
+  const day = (x) => new Date(`${x}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const pc = (x) => `${x >= 0 ? '+' : '−'}${Math.abs(x * 100).toFixed(1)}%`;
+  const one = (label, r) => `${label} $${r.value.toFixed(2)} (${pc(r.ret)}, ${r.trades.length} trade${r.trades.length === 1 ? '' : 's'}${r.trades.length ? `, ${r.won} won` : ''}${r.positions.length ? `, holding ${r.positions.map((p) => p.symbol).join(', ')}` : ''})`;
+  return `Dip-buy paper test (pretend $${d.startCash} since ${day(d.start)}, through ${day(d.lastDay)}'s close): ${one('funds only', d.funds)}; ${one('funds + stocks', d.all)}${d.spy ? `; S&P 500 ${pc(d.spy.ret)}` : ''}. Paper only: your real money keeps day trading.`;
+}
+
 function parkText(park, day) {
   if (!park || park.day !== day) return '';
   const legs = park.legs.filter((l) => !l.done);

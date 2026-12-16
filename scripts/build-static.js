@@ -21,6 +21,7 @@ import { congressTrades, tradedTickers, demoCongress } from '../lib/congress.js'
 import { buyOutcomes, scorecards, clusterBuys } from '../public/js/lib/copytrade.js';
 import { fetchNews, archiveNews } from '../lib/news.js';
 import { summarizeNews, marketMood, trainNewsModel, scoreHeadline } from '../public/js/lib/newsscore.js';
+import { replayDip, dipSignals } from '../public/js/lib/dipbuy.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const out = `${root}dist/`;
@@ -317,6 +318,33 @@ const clock = nyClock();
     source: demoOnly ? 'demo' : 'live',
   }));
   console.log(`Day Trade Desk: ${desk.length} stocks scored, ${intraday.size} with intraday data, model ${model ? `AUC ${model.big.metrics.auc.toFixed(3)} (big) / ${model.up.metrics.auc.toFixed(3)} (up)` : 'not trained'} in ${((Date.now() - started) / 1000).toFixed(1)}s`);
+}
+
+// Dip-buy paper test: replays the RSI-2 dip-buying rules (public/js/lib/dipbuy.js) on real closing
+// prices from the day the paper test started, with pretend money. Every rebuild gets the same answer
+// for past days, so a missed or late build loses nothing. A day counts once its close is final.
+{
+  const DIP_START = '2026-12-16', DIP_CASH = 102;
+  const dayOf = (c) => new Date(c.t).toISOString().slice(0, 10);
+  const final = (c) => dayOf(c) < clock.day || clock.weekend || clock.minutes >= 975;
+  const series = UNIVERSE.filter((u) => loaded.has(u.symbol)).map((u) => ({
+    symbol: u.symbol, fund: u.sector === 'ETF', bars: loaded.get(u.symbol).candles.filter(final).map((c) => ({ day: dayOf(c), close: c.close })),
+  }));
+  const spy = series.find((x) => x.symbol === 'SPY')?.bars || [];
+  const lastDay = spy.at(-1)?.day ?? null;
+  const yearAgo = lastDay ? new Date(Date.parse(`${lastDay}T12:00:00Z`) - 365 * 864e5).toISOString().slice(0, 10) : null;
+  const spyFrom = spy.find((b) => b.day >= DIP_START);
+  const summary = (r) => ({ ret: r.ret, value: r.value, trades: r.trades.length, won: r.won, maxDrop: r.maxDrop });
+  const keep = (r) => ({ ...r, trades: r.trades.slice(-100) });
+  await writeFile(`${out}data/dipbuy.json`, JSON.stringify({
+    updated: manifest.updated, source: demoOnly ? 'demo' : 'live', start: DIP_START, startCash: DIP_CASH, lastDay,
+    funds: keep(replayDip(series, { from: DIP_START, startCash: DIP_CASH, funds: true })),
+    all: keep(replayDip(series, { from: DIP_START, startCash: DIP_CASH })),
+    spy: spyFrom && lastDay >= DIP_START ? { from: spyFrom.day, ret: spy.at(-1).close / spyFrom.close - 1 } : null,
+    lastYear: yearAgo ? { from: yearAgo, funds: summary(replayDip(series, { from: yearAgo, startCash: DIP_CASH, funds: true })), all: summary(replayDip(series, { from: yearAgo, startCash: DIP_CASH })) } : null,
+    signals: lastDay ? { funds: dipSignals(series, lastDay, { funds: true }).slice(0, 5), all: dipSignals(series, lastDay).slice(0, 5) } : null,
+  }));
+  console.log(`Dip-buy paper test: through ${lastDay}, funds only $${DIP_CASH} → see data/dipbuy.json`);
 }
 
 // AutoPilot replay data: 5-minute bars for recent sessions (kept in .cache between runs so the

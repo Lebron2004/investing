@@ -1,4 +1,4 @@
-import { getReplayData, getIntradayDays, getLearned, settings, money, pct, esc, toneOf } from '../api.js';
+import { getReplayData, getIntradayDays, getLearned, getDipBuy, settings, money, pct, esc, toneOf } from '../api.js';
 import { TIPS, TIP } from '../lib/playbook.js';
 import { SECTORS } from '../lib/universe.js';
 import { nyClock, PHASES } from '../lib/daytrade.js';
@@ -19,6 +19,7 @@ export async function renderAutopilot(app) {
     </section>
     <div class="notice small"><strong>This page is a practice bot.</strong> It trades fake money in your browser and never touches your real account. Your <strong>real Schwab bot</strong> runs separately on your computer: you start it with <em>Start AutoPilot</em> (or <code>node bot/schwab-bot.js run --today</code> in Terminal), and nothing here needs to be on for it. <a href="https://github.com/Lebron2004/investing/blob/claude/gallant-ritchie-fzr9xf/bot/README.md" target="_blank" rel="noopener">Schwab bot guide ↗</a></div>
     <section class="card ap-status" id="ap-status"></section>
+    <section class="card" id="ap-dip"></section>
     <div class="ap-grid">
       <form class="card form" id="ap-rules" autocomplete="off"></form>
       <section class="card" id="ap-report"></section>
@@ -58,6 +59,9 @@ export async function renderAutopilot(app) {
 
   drawRules(form, botState().rules);
   drawStatus(statusEl, botState());
+  const dipEl = app.querySelector('#ap-dip');
+  drawDip(dipEl, undefined);
+  getDipBuy().then((d) => drawDip(dipEl, d)).catch(() => drawDip(dipEl, null));
   drawReport(reportEl, botState());
   drawLab(lab, form);
 
@@ -184,6 +188,34 @@ function readRules(form) {
 }
 
 // --- Live status ----------------------------------------------------------------------------
+// The dip-buy paper test, worked out by the website after each close (see lib/dipbuy.js).
+function drawDip(el, d) {
+  const day = (x) => new Date(`${x}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const signed = (n) => `${n >= 0 ? '+' : '−'}${money(Math.abs(n))}`;
+  const intro = `<h2>Dip-buy paper test <span class="badge flat">Paper money</span></h2>
+    <p class="small">Wall Street's <strong>RSI-2 dip buy</strong>, tried with ${money(d?.startCash ?? 102)} of pretend money before it touches your real account. It buys something in an uptrend (above its 200-day average) right after a sharp 1–2 day drop, and sells when it closes back above its 5-day average (usually 3–4 days later) or after 10 days. Trades at the close, whole shares. Your real Schwab bot keeps day trading meanwhile.</p>`;
+  if (d === undefined) { el.innerHTML = `${intro}<p class="small muted">Loading…</p>`; return; }
+  if (!d) { el.innerHTML = `${intro}<p class="small muted">The first results appear after the next market close, once the website updates.</p>`; return; }
+  const acct = (label, r) => {
+    const held = r.positions.map((p) => `<strong>${esc(p.symbol)}</strong> ${p.shares} sh bought ${money(p.entry)} on ${day(p.day)}, now ${money(p.price)} (<span class="${toneOf(p.pl)}">${signed(p.pl)}</span>)`).join('<br>');
+    const recent = r.trades.slice(-6).reverse().map((t) => `<li><strong>${esc(t.symbol)}</strong> ${day(t.buyDay)} → ${day(t.sellDay)}: <span class="${toneOf(t.pl)}">${signed(t.pl)}</span> <span class="muted">(${esc(t.why)})</span></li>`).join('');
+    return `<div><h3>${label}</h3>
+      <div class="big-stats four">
+        <div><span class="label">Paper value</span><span class="value ${toneOf(r.ret)}">${money(r.value)}</span><span class="sub">${pct(r.ret, 1, true)} since ${day(d.start)}</span></div>
+        <div><span class="label">Trades</span><span class="value">${r.trades.length}</span><span class="sub">${r.trades.length ? `${r.won} won` : 'none closed yet'}</span></div>
+      </div>
+      <p class="small">${held || 'Holding nothing right now (waiting for a dip).'}</p>
+      ${recent ? `<ul class="small">${recent}</ul>` : ''}</div>`;
+  };
+  const sig = (list) => (list?.length ? list.map((x) => `${esc(x.symbol)} (RSI-2 ${x.rsi})`).join(', ') : 'none');
+  const ly = d.lastYear;
+  el.innerHTML = `${intro}
+    <p class="small muted">Results through the close of ${d.lastDay ? day(d.lastDay) : '—'}${d.spy ? ` · S&amp;P 500 over the same days: ${pct(d.spy.ret, 1, true)}` : ''}${d.source === 'demo' ? ' · <strong>demo data</strong>' : ''}</p>
+    <div class="ap-grid">${acct('Funds only', d.funds)}${acct('Funds + stocks', d.all)}</div>
+    <p class="small"><strong>Dips at the last close:</strong> funds: ${sig(d.signals?.funds)} · all: ${sig(d.signals?.all)}</p>
+    ${ly ? `<p class="small muted">Same rules over the past 12 months (a test on past prices, not paper trades): funds only ${pct(ly.funds.ret, 0, true)} (${ly.funds.trades} trades, ${ly.funds.won} won, worst drop ${pct(-ly.funds.maxDrop, 0)}), funds + stocks ${pct(ly.all.ret, 0, true)} (worst drop ${pct(-ly.all.maxDrop, 0)}). Over 5 years, funds only made +50% with a worst drop of −11%.</p>` : ''}`;
+}
+
 function drawStatus(el, st) {
   const clock = nyClock();
   const s = st.today?.day === clock.day ? st.today : null;
