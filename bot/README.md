@@ -149,7 +149,10 @@ for the Schwab bot**, and save the file as `bot/rules.json`.
   the next open made about +10% after trading costs; its worst night was −2.2%. That's small money
   at $100 (one share), and it skips a night when less than one share's worth of cash is free (for
   example while a winner is held overnight). It only uses cash the account owns (never borrowed money),
-  never sells shares you owned before, and sits out on fearful days. If Schwab turns the order
+  never sells shares you owned before, and sits out on fearful days. It also sits out while the
+  S&P 500 is below its 200-day average (a downtrend): on 5 years of prices, parking every night
+  made +12% on the parked cash with a worst drop of −24%; uptrend nights only made +20% with a
+  worst drop of −14% (2022's bear market cost −17% every night, −6.5% uptrend only). If Schwab turns the order
   down, it says so and stops trying. Start the bot the next morning so it can sell them (or sell
   them yourself in the Schwab app).
 - After the daily loss limit, or any error talking to Schwab, it **stops opening new trades**

@@ -302,8 +302,11 @@ const clock = nyClock();
     const c = loaded.get(sym)?.candles;
     if (!c) return null;
     const lastDay = new Date(c.at(-1).t).toISOString().slice(0, 10);
-    const prev = clock.open && lastDay === clock.day ? c.at(-2) : c.at(-1);
-    return { symbol: sym, prevClose: prev.close, intraday: clock.open ? intraday.get(sym) || null : null };
+    const done = clock.open && lastDay === clock.day ? c.slice(0, -1) : c; // finished days only
+    const prev = done.at(-1);
+    // The 200-day average of the closes (the bot parks cash overnight only while SPY is above it).
+    const avg200 = done.length >= 200 ? Math.round(done.slice(-200).reduce((t, x) => t + x.close, 0) / 200 * 100) / 100 : null;
+    return { symbol: sym, prevClose: prev.close, avg200, intraday: clock.open ? intraday.get(sym) || null : null };
   };
   const { w: _w, b: _b, ...bigInfo } = model?.big || {};
   const { w: _w2, b: _b2, ...upInfo } = model?.up || {};

@@ -484,6 +484,25 @@ function margin(ctx) {
 const parkBuys = (api) => [...api.orders.values()].filter((o) => o.orderType === 'MARKET' && o.orderLegCollection[0].instruction === 'BUY');
 const marketSells = (api) => [...api.orders.values()].filter((o) => o.orderType === 'MARKET' && o.orderLegCollection[0].instruction === 'SELL');
 
+test('parking waits while the S&P 500 is below its 200-day average (a downtrend)', async () => {
+  site.market = { spy: { symbol: 'SPY', prevClose: 500, avg200: 520 } };
+  try {
+    const ctx = margin(setup());
+    ctx.api.cash = 200;
+    await at(ctx, '09:35');
+    assert.equal(ctx.state.today.spyAvg200, 520);
+    await at(ctx, '15:56');
+    assert.equal(parkBuys(ctx.api).length, 0, 'SPY $500 is below its $520 average: no parking');
+    assert.ok(ctx.logs.some((m) => /Not parking cash tonight: the S&P 500 \(\$500\.00\) is below its 200-day average \(\$520\.00\)/.test(m)));
+    site.market.spy.avg200 = 480; // back in an uptrend the next day
+    const up = margin(setup());
+    up.api.cash = 200;
+    await at(up, '09:35');
+    await at(up, '15:56');
+    assert.equal(parkBuys(up.api).length, 1, 'above its average: parks');
+  } finally { delete site.market; }
+});
+
 test('live, margin: spare cash buys whole shares of an S&P 500 fund after the close, sold after the next open, before trading', async () => {
   const ctx = margin(setup());
   ctx.api.held.SPYM = 2; // shares you owned before: never sold by the parking
