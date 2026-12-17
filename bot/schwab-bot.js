@@ -48,7 +48,11 @@ function statusLine(s, hiccups) {
   const parts = [];
   for (const p of s.positions) parts.push(`holding ${p.shares} ${p.symbol} at $${p.entry} (stop $${p.stop}, target $${p.target})`);
   const waiting = Object.values(s.watch).filter((w) => w.status === 'waiting' && w.orDone && !s.positions.some((p) => p.symbol === w.symbol));
+  // The first minutes after the open set each pick's range; no trades can happen before that.
+  const orEnd = 570 + s.rules.orMinutes;
+  const warming = Object.values(s.watch).filter((w) => w.status === 'waiting' && !w.orDone);
   if (s.halted) parts.push(`no new trades: ${s.halted}`);
+  else if (warming.length && nyClock().minutes < orEnd) parts.push(`watching ${warming.map((w) => w.symbol).join(', ')}. The first ${s.rules.orMinutes} minutes set today's price range, so trades can start at ${fmtMin(orEnd)}`);
   else if (s.rules.pdt && s.pdtUsed >= 3) parts.push('no new trades: day-trade limit (3 in 5 business days) reached');
   else if (nyClock().minutes >= s.rules.lastEntryMin) parts.push(`no new trades after ${fmtMin(s.rules.lastEntryMin)} (too close to the close)`);
   else if (waiting.length) parts.push(`waiting for a breakout: ${waiting.map((w) => `${w.symbol} above $${(w.orHigh * 1.001 + 0.005).toFixed(2)} (now $${w.last ?? '?'})`).join(', ')}`);
