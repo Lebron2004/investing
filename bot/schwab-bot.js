@@ -304,7 +304,7 @@ async function run(args = []) {
         await logger(dipText(r.ok ? await r.json() : null));
       } catch { /* offline: skip it today */ }
       const left = api.daysLeft();
-      if (left > 0 && left < 1.5) { await logger(`⚠ Schwab login expires in ${(left * 24).toFixed(0)} hours. Run: node bot/schwab-bot.js login`); notify(`Log in to Schwab again soon (expires in ${(left * 24).toFixed(0)}h): node bot/schwab-bot.js login`); }
+      if (left > 0 && left < 1.5) { await logger(todayOnly ? `Heads-up: the weekly Schwab login runs out in ${(left * 24).toFixed(0)} hours. Nothing to do today: the next Start AutoPilot asks you to log in first (about a minute).` : `⚠ Schwab login expires in ${(left * 24).toFixed(0)} hours. Run: node bot/schwab-bot.js login`); if (!todayOnly) notify(`Log in to Schwab again soon (expires in ${(left * 24).toFixed(0)}h): node bot/schwab-bot.js login`); }
     }
     // Kill switches: the STOP file, or any message to your "<topic>-stop" ntfy topic.
     let stopReason = (await exists(F.stop)) ? 'Stopped by the STOP file.' : null;
