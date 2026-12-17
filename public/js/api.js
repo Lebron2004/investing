@@ -158,6 +158,11 @@ export async function getLearned() {
   return r.ok ? r.json() : null;
 }
 // The dip-buy paper test (built with the site; the local server doesn't make one).
+export async function getMemeTest() {
+  if (!(await staticSite)) return null;
+  const r = await fetch(`data/memecoins.json?t=${Date.now()}`, { cache: 'no-store' }).catch(() => null);
+  return r?.ok ? r.json() : null;
+}
 export async function getDipBuy() {
   if (!(await staticSite)) return null;
   const r = await fetch(`data/dipbuy.json?t=${Date.now()}`, { cache: 'no-store' }).catch(() => null);

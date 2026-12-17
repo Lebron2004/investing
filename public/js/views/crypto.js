@@ -1,6 +1,6 @@
-import { money, pct, esc, toneOf } from '../api.js';
+import { money, pct, esc, toneOf, getMemeTest } from '../api.js';
 import { history } from '../cryptodata.js';
-import { COINS, MEME_COINS, TIMEFRAMES, STRATEGIES, normalizeCryptoRules, replayCrypto, trainCrypto, describeCrypto, equity, cryptoStats } from '../lib/cryptobot.js';
+import { COINS, MEME_COINS, MEME_TEST, TIMEFRAMES, STRATEGIES, normalizeCryptoRules, replayCrypto, trainCrypto, describeCrypto, equity, cryptoStats } from '../lib/cryptobot.js';
 import { cryptoState, onCryptoChange, startCrypto, stopCrypto, saveCryptoRules, resetCrypto, sellAllCrypto } from '../cryptorunner.js';
 
 const TF_LABEL = { '1h': '1-hour candles (most trades)', '6h': '6-hour candles (balanced)', '1d': 'Daily candles (fewest trades)' };
@@ -18,6 +18,7 @@ export async function renderCrypto(app) {
       <p class="lede">A crypto trading bot that follows your rules and the methods of famous trend traders. It trades a practice account 24/7 on real Coinbase prices. Test it on past data, train it, and watch it before trusting it with anything real.</p>
     </section>
     <div class="notice small"><strong>Paper only, and honest numbers.</strong> Crypto swings hard and trades around the clock. Fees matter a lot on small accounts (Coinbase charges about 0.6% each way, and it's included here). On real prices from the last year, the bot's strategies mostly lost money or roughly broke even, while buying and holding the same coins lost even more. The bot runs while a StockWise page is open: close it and it pauses.</div>
+    <section class="card" id="c-meme"></section>
     <section class="card ap-status" id="c-status"></section>
     <div class="ap-grid">
       <form class="card form" id="c-rules" autocomplete="off"></form>
@@ -30,6 +31,9 @@ export async function renderCrypto(app) {
   drawStatus(status, cryptoState());
   drawReport(report, cryptoState());
   drawLab(lab, form);
+  const meme = app.querySelector('#c-meme');
+  drawMeme(meme, undefined);
+  getMemeTest().then((d) => drawMeme(meme, d)).catch(() => drawMeme(meme, null));
 
   form.addEventListener('submit', (e) => { e.preventDefault(); drawRules(form, saveCryptoRules(readRules(form)), 'Saved. Applies from the next candle.'); });
   status.addEventListener('click', (e) => {
@@ -45,6 +49,31 @@ export async function renderCrypto(app) {
   });
   const off = onCryptoChange((st) => { drawStatus(status, st); drawReport(report, st); });
   return () => off();
+}
+
+// The meme-coin paper test (worked out by the website from real Coinbase candles; nothing to start).
+function drawMeme(el, d) {
+  const startDay = new Date(`${MEME_TEST.start}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const intro = `<h2>Meme-coin paper test <span class="badge flat">Paper money</span> <span class="badge down">very risky</span></h2>
+    <p class="small">Three ways to trade Dogecoin and ${MEME_TEST.coins.length - 1} meme coins (${MEME_TEST.coins.slice(1).join(', ')}), each with ${money(MEME_TEST.startCash)} of pretend money since ${startDay}, on real Coinbase prices with Coinbase's fees (about 0.6% each way). All three only buy a coin while it's above its 200-candle average, so while meme coins are falling they mostly wait (that's the point). The website works it out each time it updates, so there's nothing to start or keep open. Before the test, the best of these roughly broke even over the past 1–2 years while holding the coins lost 44–89%.</p>`;
+  if (d === undefined) { el.innerHTML = `${intro}<p class="small muted">Loading…</p>`; return; }
+  if (!d?.lastT) { el.innerHTML = `${intro}<p class="small muted">The first results appear once the first candles after ${startDay} have closed and the website has updated.</p>`; return; }
+  const when = new Date(d.lastT).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const bot = (b) => {
+    const held = b.holding.map((h) => `<strong>${esc(h.coin)}</strong> bought ${fmtT(h.entryT)} at $${h.entry.toPrecision(4)}, now $${h.now.toPrecision(4)} (<span class="${toneOf(h.pl)}">${signed(h.pl)}</span> if sold)`).join('<br>');
+    const recent = b.trades.slice().reverse().map((t) => `<li><strong>${esc(t.coin)}</strong> ${fmtT(t.entryT)} → ${fmtT(t.exitT)}: <span class="${toneOf(t.pl)}">${signed(t.pl)}</span></li>`).join('');
+    return `<div><h3>${esc(b.name)}</h3><p class="small muted">${esc(b.note)}</p>
+      <div class="big-stats four">
+        <div><span class="label">Paper value</span><span class="value ${toneOf(b.ret)}">${money(b.value)}</span><span class="sub">${pct(b.ret, 1, true)} since ${startDay}</span></div>
+        <div><span class="label">Trades</span><span class="value">${b.tradeCount}</span><span class="sub">${b.tradeCount ? `${b.won} won · ${money(b.fees)} fees` : 'none closed yet'}</span></div>
+      </div>
+      ${b.halted ? `<p class="small down">${esc(b.halted)}</p>` : ''}
+      <p class="small">${held || 'Holding nothing right now.'}</p>
+      ${recent ? `<ul class="small">${recent}</ul>` : ''}</div>`;
+  };
+  el.innerHTML = `${intro}
+    <p class="small muted">Through the candle that closed ${when}${d.hold != null ? ` · just holding all ${d.coins.length} coins over the same time: <strong class="${toneOf(d.hold)}">${pct(d.hold, 1, true)}</strong>` : ''}. Values count each open coin as if sold now, after the fee.</p>
+    <div class="ap-grid three">${d.bots.map(bot).join('')}</div>`;
 }
 
 function drawRules(form, r, saved = '') {

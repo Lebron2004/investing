@@ -332,3 +332,44 @@ export const describeCrypto = (x) => {
   const p = x.strategy === 'turtle' ? `${x.turtleEntry}-bar high in, ${x.turtleExit}-bar low out` : x.strategy === 'ema' ? `${x.emaFast}/${x.emaSlow} EMA` : `RSI(2) below ${x.rsiBuyBelow}`;
   return `${s.name} (${p})${x.trendFilter ? ' · only above the 200-bar average' : ''}`;
 };
+
+// --- Meme-coin paper test ---------------------------------------------------------------------
+// Three of the bot's strategies, each with $102 of pretend money, on Dogecoin and the meme coins,
+// using real Coinbase candles from `start`. The website build works it out again from scratch each
+// time (same answer for past candles), so nothing has to stay open and a missed build loses nothing.
+// Before it started (Dec 2026), the best of these over the past 1–2 years roughly broke even, while
+// holding the coins lost 44–89%.
+export const MEME_TEST = {
+  start: '2026-12-18', startCash: 102,
+  coins: ['DOGE', ...MEME_COINS.map(([s]) => s)],
+  bots: [
+    { key: 'line', name: 'Follow the line', note: 'buys when the price climbs above its average line, sells when it drops below (50/200 averages, 6-hour candles)', rules: { strategy: 'ema', emaFast: 50, emaSlow: 200, timeframe: '6h' } },
+    { key: 'dip', name: 'Buy the dip', note: 'in an uptrend, buys a sharp 2-day drop and sells on the bounce (RSI-2, daily candles; the best one before the test)', rules: { strategy: 'rsi2', rsiBuyBelow: 10, timeframe: '1d' } },
+    { key: 'breakout', name: 'Breakout', note: 'buys a 20-candle high, sells on a 10-candle low (Turtle rules, 6-hour candles)', rules: { strategy: 'turtle', turtleEntry: 20, turtleExit: 10, timeframe: '6h' } },
+  ],
+};
+
+// history: { '6h': { COIN: bars }, '1d': { COIN: bars } }, finished candles only (oldest first).
+export function memeTest(history, test = MEME_TEST) {
+  const from = Date.parse(`${test.start}T00:00:00Z`);
+  let hold = null, lastT = null;
+  const bots = test.bots.map((b) => {
+    const rules = { startCash: test.startCash, budget: test.startCash, coins: test.coins, trendFilter: true, ...b.rules };
+    const r = replayCrypto(rules, history[b.rules.timeframe] || {}, { from });
+    const base = { key: b.key, name: b.name, note: b.note };
+    if (!r.curve.length) return { ...base, value: test.startCash, ret: 0, worst: 0, fees: 0, tradeCount: 0, won: 0, trades: [], holding: [], halted: null };
+    if (b.rules.timeframe === '6h' && hold == null && r.hold.length) hold = r.hold.at(-1).value / test.startCash - 1;
+    lastT = Math.max(lastT ?? 0, r.curve.at(-1).t);
+    // The replay sells what's still open at the last price ("end of test"): show those as holdings.
+    const open = r.account.trades.filter((t) => t.why === 'end of test');
+    const done = r.account.trades.filter((t) => t.why !== 'end of test');
+    return {
+      ...base, value: r.account.cash, ret: r.stats.ret, worst: r.stats.maxDrawdown, fees: r.stats.fees,
+      tradeCount: done.length, won: done.filter((t) => t.pl > 0).length,
+      trades: done.slice(-6).map(({ coin, entry, exit, entryT, exitT, pl, why }) => ({ coin, entry, exit, entryT, exitT, pl, why })),
+      holding: open.map(({ coin, entry, exit, entryT, pl }) => ({ coin, entry, now: exit, entryT, pl })),
+      halted: r.account.halted,
+    };
+  });
+  return { start: test.start, startCash: test.startCash, coins: test.coins, lastT, hold, bots };
+}

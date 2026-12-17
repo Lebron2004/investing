@@ -57,3 +57,28 @@ test('crypto state saved by an older version is repaired', () => {
   assert.equal(st.account.peak, 100);
   assert.equal(restoreCryptoState(undefined).account.cash, 100);
 });
+
+test('meme-coin paper test: nothing before the start, then three bots from the same candles, open coins shown as holdings', async () => {
+  const { memeTest, MEME_TEST } = await import('../public/js/lib/cryptobot.js');
+  const SIX = 6 * 3600e3, DAY = 864e5;
+  // 280 candles of slow slide before the start, then a strong climb after it.
+  const from = Date.parse(`${MEME_TEST.start}T00:00:00Z`);
+  const path = (step, after = 120) => Array.from({ length: 280 + after }, (_, i) => {
+    const c = i < 280 ? 100 - i * 0.05 : 86 + (i - 280) * 1.5;
+    return { t: from + (i - 280) * step, open: c, high: c * 1.01, low: c * 0.99, close: c, volume: 1 };
+  });
+  const hist = { '6h': { PEPE: path(SIX) }, '1d': { PEPE: path(DAY) } };
+  const early = memeTest({ '6h': { PEPE: path(SIX, 0) }, '1d': { PEPE: path(DAY, 0) } });
+  assert.equal(early.lastT, null, 'no candles since the start yet');
+  assert.ok(early.bots.every((b) => b.value === MEME_TEST.startCash && b.tradeCount === 0));
+  const end6 = from + 119 * SIX;
+  const r = memeTest(hist);
+  assert.deepEqual(r.bots.map((b) => b.key), ['line', 'dip', 'breakout']);
+  assert.ok(r.lastT >= end6 - SIX);
+  assert.equal(typeof r.hold, 'number', 'holding the coins over the same time is the yardstick');
+  const line = r.bots.find((b) => b.key === 'line');
+  assert.ok(line.tradeCount + line.holding.length >= 1, 'following the line buys the climb');
+  assert.ok(line.holding.every((h) => h.coin === 'PEPE' && h.now > 0));
+  assert.ok(r.bots.every((b) => b.trades.every((t) => t.why !== 'end of test')), 'open coins are holdings, not trades');
+  assert.deepEqual(memeTest(hist), r, 'same candles, same answer');
+});

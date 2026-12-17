@@ -22,6 +22,8 @@ import { buyOutcomes, scorecards, clusterBuys } from '../public/js/lib/copytrade
 import { fetchNews, archiveNews } from '../lib/news.js';
 import { summarizeNews, marketMood, trainNewsModel, scoreHeadline } from '../public/js/lib/newsscore.js';
 import { replayDip, dipSignals } from '../public/js/lib/dipbuy.js';
+import { MEME_TEST, memeTest } from '../public/js/lib/cryptobot.js';
+import { history as coinHistory } from '../public/js/cryptodata.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const out = `${root}dist/`;
@@ -352,6 +354,25 @@ const clock = nyClock();
     signals: lastDay ? { funds: dipSignals(series, lastDay, { funds: true }).slice(0, 5), all: dipSignals(series, lastDay).slice(0, 5) } : null,
   }));
   console.log(`Dip-buy paper test: through ${lastDay}, pretend $${DIP_CASH} and $${BIG.startCash} accounts → see data/dipbuy.json`);
+}
+
+// Meme-coin paper test: three crypto-bot strategies with $102 of pretend money each, on real
+// Coinbase candles since MEME_TEST.start (see public/js/lib/cryptobot.js). Finished candles only.
+if (!demoOnly) {
+  const started = Date.now();
+  try {
+    const hist = { '6h': {}, '1d': {} }, failed = [];
+    for (const coin of MEME_TEST.coins) {
+      for (const [tf, sec, count] of [['6h', 21600, 500], ['1d', 86400, 450]]) {
+        try { hist[tf][coin] = (await coinHistory(coin, sec, count)).filter((b) => b.t + sec * 1000 <= Date.now()); } catch { failed.push(`${coin} ${tf}`); }
+      }
+    }
+    const result = memeTest(hist);
+    await writeFile(`${out}data/memecoins.json`, JSON.stringify({ updated: new Date().toISOString(), failed, ...result }));
+    console.log(`Meme-coin paper test: ${result.bots.map((b) => `${b.name} $${b.value.toFixed(2)}`).join(', ')}${failed.length ? ` (no prices for ${failed.join(', ')})` : ''} in ${((Date.now() - started) / 1000).toFixed(1)}s`);
+  } catch (err) {
+    console.log(`Meme-coin paper test skipped this time: ${err.message}`);
+  }
 }
 
 // AutoPilot replay data: 5-minute bars for recent sessions (kept in .cache between runs so the
