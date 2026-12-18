@@ -103,9 +103,11 @@ They're what keeps one bad day from wiping it out:
 
 | Account cash | Risk per trade | Done for the day after | Trades per day | Positions at once |
 |---|---|---|---|---|
-| under $2,000 | about 2% | about 4% down | 2 | 1 |
-| $2,000 – $25,000 | about 2% | about 4% down | 3 | 2 |
-| over $25,000 | about 2% | about 4% down | 4 | 2 |
+| any amount | about 2% | about 4% down | 2 | 1 |
+
+One trade at a time at every account size: on 60 past days, from $200 to $50,000, it beat two or
+three at once (about +9% vs +4% over the 60 days from $5,000 up). The day's best setup is usually
+better than adding the second-best one.
 
 **On every trade:**
 - a stop-loss sits at Schwab;

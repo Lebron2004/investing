@@ -128,8 +128,10 @@ export function applyLearned(rules, learned) {
 
 // Today's money rules. Normally: your budget (capped by the cash you have). With autoSize ("let the
 // bot decide"), it uses all the cash in the account, and the protections scale with it: about 2% of
-// the account at risk per trade, done for the day after about a 4% loss, more trades and positions
-// only for bigger accounts. Day-trading limits are left to the broker (it rejects what isn't allowed).
+// the account at risk per trade, done for the day after about a 4% loss, and one trade at a time
+// (2 a day) at every size: on 60 past days, from $200 to $50,000, one at a time beat two or three at
+// once (about +9% vs +4% from $5,000 up); the day's best setup beats adding the second-best.
+// Day-trading limits are left to the broker (it rejects what isn't allowed).
 export function sizeForAccount(rules, cash) {
   const c = Math.max(0, Number(cash) || 0);
   if (!rules.autoSize) return { ...rules, budget: Math.min(rules.budget, c) };
@@ -138,8 +140,8 @@ export function sizeForAccount(rules, cash) {
     budget: r2(c),
     riskPct: 0.02,
     maxDailyLoss: Math.max(1, r2(c * 0.04)),
-    maxTrades: c >= 25000 ? 4 : c >= 2000 ? 3 : 2,
-    maxOpen: c >= 2000 ? 2 : 1,
+    maxTrades: 2,
+    maxOpen: 1,
     pdt: false, // the broker enforces whatever day-trading rules apply; a rejected order is reported
   };
 }

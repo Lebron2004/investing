@@ -214,7 +214,7 @@ test('let the bot decide: live uses all Schwab cash; dry run practices with the 
   await at(live, '09:35');
   assert.equal(live.state.today.rules.budget, 2500);
   assert.equal(live.state.today.rules.maxDailyLoss, 100);
-  assert.equal(live.state.today.rules.maxOpen, 2);
+  assert.equal(live.state.today.rules.maxOpen, 1, 'one trade at a time, even with more money');
   assert.ok(live.msgs.some((m) => /all available cash/.test(m)));
 
   const dry = setup('dry-run', { autoSize: true });

@@ -208,7 +208,7 @@ test('"let the bot decide" sizes from the whole account and scales the protectio
   const small = sizeForAccount(base, 100);
   assert.deepEqual([small.budget, small.riskPct, small.maxDailyLoss, small.maxTrades, small.maxOpen, small.pdt], [100, 0.02, 4, 2, 1, false]);
   const big = sizeForAccount(base, 30000);
-  assert.deepEqual([big.budget, big.maxDailyLoss, big.maxTrades, big.maxOpen, big.pdt], [30000, 1200, 4, 2, false]);
+  assert.deepEqual([big.budget, big.maxDailyLoss, big.maxTrades, big.maxOpen, big.pdt], [30000, 1200, 2, 1, false], 'one at a time at every size (it tested best)');
   assert.equal(normalizeRules({}).pdt, false, 'the old 3-in-5-days limit is off unless you turn it on');
   assert.equal(sizeForAccount(base, 0.5).maxDailyLoss, 1, 'never below $1');
   const manual = sizeForAccount(normalizeRules({ startCash: 500, budget: 200 }), 120);
