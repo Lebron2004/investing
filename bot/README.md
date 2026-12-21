@@ -109,6 +109,10 @@ One trade at a time at every account size: on 60 past days, from $200 to $50,000
 three at once (about +9% vs +4% over the 60 days from $5,000 up). The day's best setup is usually
 better than adding the second-best one.
 
+If it kept shares overnight, the money in them counts toward the day too (margin accounts): once
+they're sold, the next trade can use all of it, not just the cash that was free in the morning.
+(In a cash account that money settles the next day, so it isn't counted.)
+
 **On every trade:**
 - a stop-loss sits at Schwab;
 - no margin, shorting or options;

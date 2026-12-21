@@ -13,7 +13,7 @@ import { nyClock } from '../public/js/lib/daytrade.js';
 import {
   normalizeRules, newBotAccount, pickWatchlist, fmtMin, newDay, step, endDay, setMarket, setOpeningRange,
   keepsOvernight, holdOvernight, endOfDayWhy,
-  blockEntries, applyLearned, sizeForAccount, brokerFilled, brokerCancelled, brokerExit, triggerOf, OPEN_MIN,
+  blockEntries, applyLearned, sizeForAccount, heldCost, brokerFilled, brokerCancelled, brokerExit, triggerOf, OPEN_MIN,
 } from '../public/js/lib/autopilot.js';
 import { nyDayMinute } from '../lib/replay-data.js';
 import { bracketOrder, exitOco, marketSell, marketBuy, flattenOrder, fillPrice, isDone, LoginNeeded, NetworkError } from './schwab.js';
@@ -179,13 +179,17 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
     const { rules: learnedRules, note } = applyLearned(rules, learned);
     if (note) say(note);
     let dayRules = { ...learnedRules };
-    let pdtUsed = null;
+    let pdtUsed = null, held = 0;
     if (live) {
       const a = await api.account(accountHash);
       const b = a?.currentBalances || {};
       const cash = b.cashAvailableForTrading ?? b.availableFunds ?? b.cashBalance ?? 0;
       st.account.cash = r2(cash);
-      dayRules = sizeForAccount(dayRules, cash);
+      // Shares kept from an earlier day count too (they're sold today), but only those Schwab still
+      // shows: if a stop already sold them, that money is in the cash above.
+      // Margin accounts only: in a cash account that money settles tomorrow.
+      if (a?.type === 'MARGIN' || (a?.type !== 'CASH' && !dayRules.cashAccount)) held = heldCost({ carry: (st.account.carry || []).map((p) => ({ ...p, shares: Math.min(p.shares, heldIn(a, p.symbol)) })) });
+      dayRules = sizeForAccount(dayRules, cash + held);
       // Cash accounts: money from a sale settles the next business day, so each dollar is used once
       // a day. Margin accounts can reuse it right away (the bot still never borrows: it only uses
       // the cash Schwab shows as available to trade).
@@ -205,7 +209,8 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
         const cash = b.cashAvailableForTrading ?? b.availableFunds ?? b.cashBalance;
         if (cash > 0) st.account = newBotAccount({ startCash: r2(cash) });
       }
-      dayRules = sizeForAccount(dayRules, st.account.cash);
+      if (a?.type === 'MARGIN' || (a?.type !== 'CASH' && !dayRules.cashAccount)) held = heldCost(st.account);
+      dayRules = sizeForAccount(dayRules, st.account.cash + held);
       // Practice the way the real account works (cash or margin).
       if (a?.type === 'CASH') dayRules.cashAccount = true;
       if (a?.type === 'MARGIN') dayRules.cashAccount = false;
@@ -219,7 +224,7 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
     if (data.market?.mood && dayRules.moodGuard && data.market.mood.level !== 'calm') say(`Market mood: ${data.market.mood.level}. ${data.market.mood.level === 'fearful' ? 'Sitting out today.' : data.market.mood.level === 'nervous' ? 'Half-size trades today.' : ''}`);
     if (pdtUsed != null) st.today.pdtUsed = Math.max(st.today.pdtUsed, pdtUsed);
     for (const p of st.today.positions.filter((x) => x.fromDay)) say(`Still holding ${p.shares} ${p.symbol} from ${p.fromDay} (bought at $${p.entry.toFixed(2)}). Stop $${p.stop}, target $${p.target}. It's sold by ${fmtMin(st.today.rules.flatMin)} today at the latest.`);
-    say(`${live ? '' : '[dry run] '}Good morning. Budget $${dayRules.budget.toFixed(2)}${dayRules.autoSize ? ` (all available cash), up to $${(dayRules.budget * dayRules.riskPct).toFixed(2)} risk per trade, stops for the day after −$${dayRules.maxDailyLoss.toFixed(2)}` : ''}. Watching: ${watch.map((r) => r.symbol).join(', ') || 'nothing fits your rules today'}.${forecastsCurrent(data.updated, now()) ? '' : ' (Heads-up: the website hasn\'t updated since before the last close, so the AI\'s picks use older prices.)'}`, { push: true });
+    say(`${live ? '' : '[dry run] '}Good morning. Budget $${dayRules.budget.toFixed(2)}${dayRules.autoSize ? ` (all available cash${held > 0 ? `: $${(dayRules.budget - held).toFixed(2)} now, plus $${held.toFixed(2)} in the shares above once they're sold` : ''}), up to $${(dayRules.budget * dayRules.riskPct).toFixed(2)} risk per trade, stops for the day after −$${dayRules.maxDailyLoss.toFixed(2)}` : ''}. Watching: ${watch.map((r) => r.symbol).join(', ') || 'nothing fits your rules today'}.${forecastsCurrent(data.updated, now()) ? '' : ' (Heads-up: the website hasn\'t updated since before the last close, so the AI\'s picks use older prices.)'}`, { push: true });
   }
 
   // The real opening range from Schwab's 5-minute bars (falls back to the day's high/low).

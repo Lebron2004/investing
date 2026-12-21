@@ -132,6 +132,14 @@ export function applyLearned(rules, learned) {
 // (2 a day) at every size: on 60 past days, from $200 to $50,000, one at a time beat two or three at
 // once (about +9% vs +4% from $5,000 up); the day's best setup beats adding the second-best.
 // Day-trading limits are left to the broker (it rejects what isn't allowed).
+// Money still in shares kept from an earlier day, at what they cost. It comes back when they're sold
+// (by today's close), so in a margin account it counts toward today's budget; while they're held, the
+// open position already uses that part of the budget, so nothing extra can be spent. (In a cash
+// account the sale's money only settles tomorrow, so it isn't counted there.)
+export function heldCost(account) {
+  return r2((account?.carry || []).reduce((t, p) => t + (p.shares > 0 && p.entry > 0 ? p.shares * p.entry : 0), 0));
+}
+
 export function sizeForAccount(rules, cash) {
   const c = Math.max(0, Number(cash) || 0);
   if (!rules.autoSize) return { ...rules, budget: Math.min(rules.budget, c) };
@@ -199,7 +207,7 @@ export function restoreBotState(raw) {
 export function pickWatchlist(records, rules, account) {
   const counts = {};
   const out = (why) => { counts[why] = (counts[why] || 0) + 1; return false; };
-  const cash = Math.min(rules.budget, account?.cash ?? rules.budget);
+  const cash = Math.min(rules.budget, account ? (account.cash ?? rules.budget) + (rules.cashAccount ? 0 : heldCost(account)) : rules.budget);
   const riskBudget = rules.budget * rules.riskPct;
   const allow = new Set(rules.allow), block = new Set(rules.block);
   const newsSkips = []; // stocks the loss guards kept out, and why (shown in the bot's log)
@@ -557,8 +565,9 @@ export function replay(rulesIn, days, { account = null } = {}) {
   const acct = account || newBotAccount(rules);
   const dayStates = [];
   for (const d of days) {
-    // Like a real account: today's budget can't be more than the cash you have.
-    const dayRules = sizeForAccount(rules, acct.cash);
+    // Like a real account: today's budget can't be more than the cash you have (in a margin account,
+    // plus shares kept from yesterday, which are sold today).
+    const dayRules = sizeForAccount(rules, acct.cash + (rules.cashAccount ? 0 : heldCost(acct)));
     const { watch } = pickWatchlist(d.records, dayRules, acct);
     const s = newDay(d.day, watch, dayRules, acct);
     const streams = [['SPY', d.spy || []], ...Object.keys(s.watch).map((sym) => [sym, d.bars[sym] || []])];

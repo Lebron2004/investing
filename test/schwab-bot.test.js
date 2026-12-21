@@ -413,6 +413,38 @@ test('live: a kept position whose stop filled at the open is recorded from Schwa
   assert.equal(ctx.state.today.positions.length, 0);
 });
 
+test('let the bot decide: in a margin account, shares kept from yesterday count toward today\'s budget', async () => {
+  const asType = (ctx, type) => { const real = ctx.api.account.bind(ctx.api); ctx.api.account = async () => ({ ...(await real()), type }); };
+  const keptOvernight = async (type) => {
+    const ctx = setup('live', { autoSize: true });
+    asType(ctx, type);
+    const pos = await boughtABC(ctx);
+    await at(ctx, '15:55', { c: 20.4 });
+    await at(ctx, '16:01', { c: 20.4 });
+    assert.equal(ctx.state.account.carry.length, 1);
+    return { ctx, cost: pos.shares * pos.entry, cash: ctx.api.cash };
+  };
+
+  // Margin: the money in the kept shares comes back when they're sold, so it's part of the day.
+  const m = await keptOvernight('MARGIN');
+  await at(m.ctx, '09:35', { c: 20.45 }, '2026-10-28');
+  assert.equal(m.ctx.state.today.rules.budget, Math.round((m.cash + m.cost) * 100) / 100);
+  assert.ok(m.ctx.msgs.some((t) => t.includes(`plus $${m.cost.toFixed(2)} in the shares above once they're sold`)));
+  // While they're held, the open position already uses that part, so nothing extra can be spent.
+  assert.ok(m.ctx.state.today.rules.budget - m.cost <= m.ctx.api.cash + 0.01);
+
+  // Cash account: that sale's money settles tomorrow, so today's budget is the cash alone.
+  const c = await keptOvernight('CASH');
+  await at(c.ctx, '09:35', { c: 20.45 }, '2026-10-28');
+  assert.equal(c.ctx.state.today.rules.budget, Math.round(c.cash * 100) / 100);
+
+  // A stop that sold them before the open: the money is already in Schwab's cash; never counted twice.
+  const g = await keptOvernight('MARGIN');
+  g.ctx.api.fill(g.ctx.state.account.carry[0].stopOrderId, 19.7);
+  await at(g.ctx, '09:35', { c: 19.7 }, '2026-10-28');
+  assert.equal(g.ctx.state.today.rules.budget, Math.round(g.ctx.api.cash * 100) / 100);
+});
+
 test('live: never places exits for shares that were sold outside the bot', async () => {
   const ctx = setup();
   const pos = await boughtABC(ctx);
