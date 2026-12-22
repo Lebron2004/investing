@@ -300,6 +300,15 @@ $1,000). The website works it out after each close
 from real closing prices; the full details are on the website's AutoPilot page. It's paper only:
 nothing is bought or sold, and your real money keeps day trading.
 
+## Trend-and-dip paper test
+
+A second line reports the **trend-and-dip paper test** (since Dec 22, 2026): the one rule that held
+up when about 90 trading rules were tested on years they were never designed on (see
+`research/README.md`; every day-trading rule lost money after costs). It holds an index fund while
+it's above its 200-day average; below it, it holds only for a day right after a weak close. Pretend
+$202 in SPYM (S&P 500) and pretend $1,000 in QQQM (Nasdaq-100), whole shares at the close, each
+compared with simply holding the same fund. Paper only, like the dip-buy test.
+
 ## Stopping it (kill switches)
 
 Any of these cancels the bot's open orders, sells what *the bot* bought, and stops trading for the day:

@@ -22,6 +22,7 @@ import { buyOutcomes, scorecards, clusterBuys } from '../public/js/lib/copytrade
 import { fetchNews, archiveNews } from '../lib/news.js';
 import { summarizeNews, marketMood, trainNewsModel, scoreHeadline } from '../public/js/lib/newsscore.js';
 import { replayDip, dipSignals } from '../public/js/lib/dipbuy.js';
+import { replayTrendDip } from '../public/js/lib/trenddip.js';
 import { MEME_TEST, memeTest } from '../public/js/lib/cryptobot.js';
 import { history as coinHistory } from '../public/js/cryptodata.js';
 import { GOATCOUNTER } from '../public/js/analytics.js';
@@ -356,6 +357,35 @@ const clock = nyClock();
     signals: lastDay ? { funds: dipSignals(series, lastDay, { funds: true }).slice(0, 5), all: dipSignals(series, lastDay).slice(0, 5) } : null,
   }));
   console.log(`Dip-buy paper test: through ${lastDay}, pretend $${DIP_CASH} and $${BIG.startCash} accounts → see data/dipbuy.json`);
+}
+
+// Trend-and-dip paper test (public/js/lib/trenddip.js): the rule that held up on unseen years in the
+// Dec 2026 research (research/README.md). Signals from SPY / QQQ, whole shares of the cheap funds
+// SPYM / QQQM at the close, from TREND_START. Like the dip-buy test, past days always come out the same.
+{
+  const TREND_START = '2026-12-22';
+  const dayOf = (c) => new Date(c.t).toISOString().slice(0, 10);
+  const final = (c) => dayOf(c) < clock.day || clock.weekend || clock.minutes >= 975;
+  const barsOf = async (sym) => {
+    const candles = loaded.get(sym)?.candles ?? (await fetchHistory(sym, { demoOnly, log: () => {} })).candles;
+    return candles.filter(final).map((c) => ({ day: dayOf(c), high: c.high, low: c.low, close: c.close }));
+  };
+  try {
+    const [spy, qqq, spym, qqqm] = await Promise.all(['SPY', 'QQQ', 'SPYM', 'QQQM'].map(barsOf));
+    const lastDay = spy.at(-1)?.day ?? null;
+    const yearAgo = lastDay ? new Date(Date.parse(`${lastDay}T12:00:00Z`) - 365 * 864e5).toISOString().slice(0, 10) : null;
+    const acct = (fund, sig, tr, startCash, from) => ({ fund, ...replayTrendDip(sig, tr, { from, startCash }) });
+    const past = (r) => ({ fund: r.fund, ret: r.ret, trades: r.trades.length, won: r.won, maxDrop: r.maxDrop, hold: r.hold });
+    const sp = acct('SPYM', spy, spym, 202, TREND_START), nq = acct('QQQM', qqq, qqqm, 1000, TREND_START);
+    await writeFile(`${out}data/trenddip.json`, JSON.stringify({
+      updated: manifest.updated, source: demoOnly ? 'demo' : 'live', start: TREND_START, lastDay,
+      sp: { ...sp, trades: sp.trades.slice(-50) }, nq: { ...nq, trades: nq.trades.slice(-50) },
+      lastYear: yearAgo ? { from: yearAgo, sp: past(acct('SPYM', spy, spym, 10000, yearAgo)), nq: past(acct('QQQM', qqq, qqqm, 10000, yearAgo)) } : null,
+    }));
+    console.log(`Trend-and-dip paper test: through ${lastDay}, SPYM $${sp.value} (${sp.position ? 'holding' : 'cash'}), QQQM $${nq.value} (${nq.position ? 'holding' : 'cash'}) → data/trenddip.json`);
+  } catch (err) {
+    console.log(`Trend-and-dip paper test skipped this time: ${err.message}`);
+  }
 }
 
 // Meme-coin paper test: three crypto-bot strategies with $102 of pretend money each, on real

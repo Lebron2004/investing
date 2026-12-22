@@ -624,6 +624,15 @@ export function dipText(d) {
   return `Dip-buy paper test (pretend $${d.startCash} since ${day(d.start)}, through ${day(d.lastDay)}'s close): ${one('funds only', d.funds)}; ${one('funds + stocks', d.all)}${big}${d.spy ? `; S&P 500 ${pc(d.spy.ret)}` : ''}. Paper only: your real money keeps day trading.`;
 }
 
+// One line about the trend-and-dip paper test (the website's data/trenddip.json), shown when the bot starts.
+export function trendText(d) {
+  if (!d?.sp || !d.lastDay || d.lastDay < d.start) return 'Trend-and-dip paper test: the first results come after the next close (the website works them out each evening).';
+  const day = (x) => new Date(`${x}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const pc = (x) => `${x >= 0 ? '+' : '−'}${Math.abs(x * 100).toFixed(1)}%`;
+  const one = (r) => `${r.fund} $${r.value.toFixed(2)} (${pc(r.ret)}${r.hold ? ` vs ${pc(r.hold.ret)} just holding` : ''}, ${r.position ? `holding ${r.position.shares} share${r.position.shares === 1 ? '' : 's'}` : 'in cash'}${r.trades.length ? `, ${r.trades.length} trade${r.trades.length === 1 ? '' : 's'}, ${r.won} won` : ''})`;
+  return `Trend-and-dip paper test (since ${day(d.start)}, through ${day(d.lastDay)}'s close): pretend $${d.sp.startCash} in ${one(d.sp)}; pretend $${d.nq.startCash.toLocaleString('en-US')} in ${one(d.nq)}. Paper only: your real money keeps day trading.`;
+}
+
 function parkText(park, day) {
   if (!park || park.day !== day) return '';
   const legs = park.legs.filter((l) => !l.done);

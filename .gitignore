@@ -12,3 +12,6 @@ bot/state-*.json
 bot/rules.json
 bot/STOP
 bot/logs/
+
+# Research price data (downloaded by research/fetch-data.mjs)
+research/.data/

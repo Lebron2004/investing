@@ -1,4 +1,4 @@
-import { getReplayData, getIntradayDays, getLearned, getDipBuy, settings, money, pct, esc, toneOf } from '../api.js';
+import { getReplayData, getIntradayDays, getLearned, getDipBuy, getTrendDip, settings, money, pct, esc, toneOf } from '../api.js';
 import { TIPS, TIP } from '../lib/playbook.js';
 import { SECTORS } from '../lib/universe.js';
 import { nyClock, PHASES } from '../lib/daytrade.js';
@@ -19,6 +19,7 @@ export async function renderAutopilot(app) {
     </section>
     <div class="notice small"><strong>This page is a practice bot.</strong> It trades fake money in your browser and never touches your real account. Your <strong>real Schwab bot</strong> runs separately on your computer: you start it with <em>Start AutoPilot</em> (or <code>node bot/schwab-bot.js run --today</code> in Terminal), and nothing here needs to be on for it. <a href="https://github.com/Lebron2004/investing/blob/claude/gallant-ritchie-fzr9xf/bot/README.md" target="_blank" rel="noopener">Schwab bot guide ↗</a></div>
     <section class="card ap-status" id="ap-status"></section>
+    <section class="card" id="ap-trend"></section>
     <section class="card" id="ap-dip"></section>
     <div class="ap-grid">
       <form class="card form" id="ap-rules" autocomplete="off"></form>
@@ -62,6 +63,9 @@ export async function renderAutopilot(app) {
   const dipEl = app.querySelector('#ap-dip');
   drawDip(dipEl, undefined);
   getDipBuy().then((d) => drawDip(dipEl, d)).catch(() => drawDip(dipEl, null));
+  const trendEl = app.querySelector('#ap-trend');
+  drawTrend(trendEl, undefined);
+  getTrendDip().then((d) => drawTrend(trendEl, d)).catch(() => drawTrend(trendEl, null));
   drawReport(reportEl, botState());
   drawLab(lab, form);
 
@@ -188,6 +192,34 @@ function readRules(form) {
 }
 
 // --- Live status ----------------------------------------------------------------------------
+// The trend-and-dip paper test, worked out by the website after each close (see lib/trenddip.js).
+function drawTrend(el, d) {
+  const day = (x) => new Date(`${x}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const signed = (n) => `${n >= 0 ? '+' : '−'}${money(Math.abs(n))}`;
+  const intro = `<h2>Trend-and-dip paper test <span class="badge flat">Paper money</span></h2>
+    <p class="small">The one rule that held up when about 90 trading rules were tested on years they were never designed on (every day-trading rule lost money after costs). It holds an index fund while it's <strong>above its 200-day average</strong>; below it, it holds only for a day right after a <strong>weak close</strong> (a day that closed near its low), which tends to bounce. It trades at the close, whole shares of the cheap funds <strong>SPYM</strong> (S&amp;P 500) and <strong>QQQM</strong> (Nasdaq-100). On past prices it roughly matched just holding the fund (2013–2026) with smaller drops, and did much better through the 2000 and 2008 crashes. Your real Schwab bot keeps day trading meanwhile.</p>`;
+  if (d === undefined) { el.innerHTML = `${intro}<p class="small muted">Loading…</p>`; return; }
+  const ly = d?.lastYear;
+  const past = (r) => `${esc(r.fund)} ${pct(r.ret, 0, true)} (just holding ${r.hold ? pct(r.hold.ret, 0, true) : '—'}, worst drop ${pct(-r.maxDrop, 0)})`;
+  const pastLine = ly ? `<p class="small muted">Same rule over the past 12 months (a test on past prices, not paper trades): ${past(ly.sp)}; ${past(ly.nq)}.${[ly.sp, ly.nq].some((r) => r.hold && r.ret < r.hold.ret) ? ' It lags just holding in choppy years, when the market keeps crossing its 200-day average.' : ''}</p>` : '';
+  if (!d?.sp || !d.lastDay || d.lastDay < d.start) { el.innerHTML = `${intro}<p class="small muted">The first results appear after the next market close, once the website updates.</p>${d ? pastLine : ''}`; return; }
+  const acct = (label, r) => {
+    const held = r.position ? `Holding <strong>${r.position.shares} ${esc(r.fund)}</strong> bought at ${money(r.position.entry)} on ${day(r.position.day)}, now ${money(r.position.price)} (<span class="${toneOf(r.position.pl)}">${signed(r.position.pl)}</span>).` : `In cash: ${esc(r.signal?.why || 'waiting')}.`;
+    const recent = r.trades.slice(-5).reverse().map((t) => `<li>${day(t.buyDay)} → ${day(t.sellDay)}: <span class="${toneOf(t.pl)}">${signed(t.pl)}</span></li>`).join('');
+    return `<div><h3>${label} <span class="muted small">from ${money(r.startCash)}</span></h3>
+      <div class="big-stats four">
+        <div><span class="label">Paper value</span><span class="value ${toneOf(r.ret)}">${money(r.value)}</span><span class="sub">${pct(r.ret, 1, true)} since ${day(d.start)}</span></div>
+        <div><span class="label">Just holding ${esc(r.fund)}</span><span class="value ${toneOf(r.hold?.ret ?? 0)}">${r.hold ? pct(r.hold.ret, 1, true) : '—'}</span><span class="sub">same days</span></div>
+      </div>
+      <p class="small">${held}</p>
+      ${recent ? `<ul class="small">${recent}</ul>` : ''}</div>`;
+  };
+  el.innerHTML = `${intro}
+    <p class="small muted">Results through the close of ${day(d.lastDay)}${d.source === 'demo' ? ' · <strong>demo data</strong>' : ''}</p>
+    <div class="ap-grid">${acct('S&amp;P 500 version (SPYM)', d.sp)}${acct('Nasdaq-100 version (QQQM)', d.nq)}</div>
+    ${pastLine}`;
+}
+
 // The dip-buy paper test, worked out by the website after each close (see lib/dipbuy.js).
 function drawDip(el, d) {
   const day = (x) => new Date(`${x}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });

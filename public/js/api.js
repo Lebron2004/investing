@@ -169,6 +169,12 @@ export async function getVisits() {
   const r = await fetch(`data/visits.json?t=${Date.now()}`, { cache: 'no-store' }).catch(() => null);
   return r?.ok ? r.json() : null;
 }
+// The trend-and-dip paper test (built with the site, like the dip-buy test).
+export async function getTrendDip() {
+  if (!(await staticSite)) return null;
+  const r = await fetch(`data/trenddip.json?t=${Date.now()}`, { cache: 'no-store' }).catch(() => null);
+  return r?.ok ? r.json() : null;
+}
 export async function getDipBuy() {
   if (!(await staticSite)) return null;
   const r = await fetch(`data/dipbuy.json?t=${Date.now()}`, { cache: 'no-store' }).catch(() => null);
