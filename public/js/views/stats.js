@@ -7,12 +7,13 @@ import { GOATCOUNTER } from '../analytics.js';
 const n = (x) => Number(x || 0).toLocaleString('en-US');
 const fmtDay = (d, year = false) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(year ? { year: 'numeric' } : {}), timeZone: 'UTC' });
 const CHART_DAYS = 60;
+const localDay = () => new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 
 export async function renderStats(app) {
   app.innerHTML = `
     <section class="page-head">
       <h1>Site stats</h1>
-      <p class="lede">How many people visit StockWise and which parts they use. Visits are counted anonymously, with no cookies. The numbers update with the site: about every 15 minutes on market days, less often on weekends.</p>
+      <p class="lede">How many people visit StockWise and which parts they use. Visits are counted anonymously, with no cookies. The numbers update with the site: about every 15 minutes while the market is open, and every few hours at other times.</p>
     </section>
     <div id="st-body"><div class="loading">Loading…</div></div>`;
   const body = app.querySelector('#st-body');
@@ -20,11 +21,12 @@ export async function renderStats(app) {
   if (!d) { body.innerHTML = setupCard(); return; }
 
   const t = visitTotals(d);
+  const lastDay = d.days.at(-1)?.day; // "today" where the site owner is, when the numbers were built
   body.innerHTML = `
     ${d.stale ? `<p class="notice warn">GoatCounter couldn't be reached on the last update, so these numbers are from ${esc(new Date(d.updated).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }))}.</p>` : ''}
     <section class="card">
       <div class="metrics st-tiles">
-        ${tile('Today', t.today)}
+        ${tile(lastDay === localDay() ? 'Today' : fmtDay(lastDay), t.today)}
         ${tile('Last 7 days', t.week)}
         ${tile('Last 30 days', t.month)}
         ${tile('All time', t.all, `since ${fmtDay(d.start, true)}`)}

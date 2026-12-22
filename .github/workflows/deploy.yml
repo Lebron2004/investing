@@ -20,6 +20,10 @@ on:
     - cron: '7,22,37,52 13-20 * * 1-5'
     - cron: '23 11,12 * * 1-5'
     - cron: '41 21 * * 1-5'
+    # A few runs in the evening (US time) and every 3 hours on weekends, so the Stats page and
+    # crypto prices don't sit still for long.
+    - cron: '33 0,2 * * *'
+    - cron: '47 5-23/3 * * 0,6'
 
 permissions:
   contents: read

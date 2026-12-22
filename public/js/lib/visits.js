@@ -3,11 +3,17 @@
 // GoatCounter only does the counting; the page is StockWise's own. Needs a read-only GoatCounter API
 // key in the GOATCOUNTER_TOKEN secret (GitHub Actions); the key never leaves the build.
 
-export const TRACK_START = '2026-12-22'; // the day the visit counter went live
+export const TRACK_START = '2026-12-21'; // the day the visit counter went live (site owner's time zone)
 const LIST = 10;                          // rows per breakdown
 
-const hourIso = (t) => new Date(Math.floor(t / 3600e3) * 3600e3).toISOString().replace(/\.\d{3}Z$/, 'Z');
-const dayOf = (t) => new Date(t).toISOString().slice(0, 10);
+const addDays = (day, n) => new Date(Date.parse(`${day}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+
+// GoatCounter sends the owner's time zone as "US.America/New_York" (country code, then the zone).
+export function zoneOf(setting) {
+  const zone = String(setting || '').split('.').slice(1).join('.') || String(setting || '');
+  try { new Intl.DateTimeFormat('en-CA', { timeZone: zone }); return zone; } catch { return 'UTC'; }
+}
+const dayIn = (t, timeZone) => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(t);
 
 // GoatCounter allows 4 requests a second: ask one at a time with a short pause.
 async function api(base, token, path, fetchFn, sleep) {
@@ -31,9 +37,16 @@ const rows = (list, name = (x) => x.name) => (list || [])
 
 export async function fetchVisits({ code, token, now = Date.now(), fetchFn = globalThis.fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const base = `https://${code}.goatcounter.com`;
-  const start = Math.max(Date.parse(`${TRACK_START}T00:00:00Z`), now - 365 * 864e5);
-  const range = `start=${hourIso(start)}&end=${hourIso(now + 3600e3)}`;
   const get = (path) => api(base, token, path, fetchFn, sleep);
+
+  // GoatCounter groups visits into days in the owner's time zone (set in GoatCounter). It shifts
+  // UTC hours into that zone and trims a day at the edge, so ask for a day extra on each side and
+  // keep only the days from the start up to the owner's today.
+  const me = await get('me');
+  const timeZone = zoneOf(me?.user?.settings?.timezone);
+  const today = dayIn(now, timeZone);
+  const first = [TRACK_START, addDays(today, -364)].sort().at(-1);
+  const range = `start=${addDays(first, -1)}T00:00:00Z&end=${addDays(today, 1)}T23:00:00Z`;
 
   const total = await get(`stats/total?${range}`);
   const hits = await get(`stats/hits?limit=25&${range}`);
@@ -43,11 +56,12 @@ export async function fetchVisits({ code, token, now = Date.now(), fetchFn = glo
   // Visits per day, with days that had none filled in, from the start up to today.
   const byDay = new Map((total.stats || []).map((s) => [s.day, s.daily || 0]));
   const days = [];
-  for (let t = Date.parse(`${dayOf(start)}T00:00:00Z`); dayOf(t) <= dayOf(now); t += 864e5) days.push({ day: dayOf(t), visits: byDay.get(dayOf(t)) || 0 });
+  for (let day = first; day <= today; day = addDays(day, 1)) days.push({ day, visits: byDay.get(day) || 0 });
 
   return {
     updated: new Date(now).toISOString(),
-    start: dayOf(start),
+    timeZone,
+    start: first,
     total: days.reduce((t, x) => t + x.visits, 0),
     days,
     pages: (hits.hits || []).filter((h) => !h.event && h.count > 0).sort((a, b) => b.count - a.count).slice(0, LIST)
