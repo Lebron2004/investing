@@ -7,7 +7,7 @@
 // Off until GOATCOUNTER is set to the site's GoatCounter code (the "xyz" in xyz.goatcounter.com).
 // For the footer total, turn on "Allow adding visitor counts on your website" in GoatCounter's
 // site settings.
-export const GOATCOUNTER = '';
+export const GOATCOUNTER = 'stockwise-app';
 
 const local = () => typeof location !== 'undefined' && (/^(localhost|127\.|0\.0\.0\.0|\[?::1\]?$|192\.168\.|10\.)/.test(location.hostname) || location.protocol === 'file:');
 const site = (code = GOATCOUNTER) => `https://${code}.goatcounter.com`;
