@@ -440,6 +440,9 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
     const qs = await api.quotes([PARK_FUND, 'SPY']);
     // Only while the S&P 500 is in an uptrend (above its 200-day average). Tested on 5 years of prices:
     // parking every night made +12% with a worst drop of −24%; uptrend nights only, +20% and −14%.
+    // Dec 2026: also tested parking a third for each of the 50/150/200-day averages the S&P is above
+    // (the "Grok" rule from an AI trading contest). On 2000–2026 prices it did worse than this rule in
+    // every period (2000–2011, 2012–2020, 2021–2026), so this rule stays.
     const avg = s.spyAvg200, spy = qs.SPY?.c;
     if (avg > 0 && spy > 0 && spy < avg) {
       say(`Not parking cash tonight: the S&P 500 ($${spy.toFixed(2)}) is below its 200-day average ($${avg.toFixed(2)}), a downtrend. Parking starts again once it's back above.`);
