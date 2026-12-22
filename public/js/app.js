@@ -20,6 +20,7 @@ import { renderNews } from './views/news.js';
 import { initCrypto } from './cryptorunner.js';
 import { initBot } from './bot.js';
 import { registerServiceWorker } from './install.js';
+import { GOATCOUNTER, countPage, visitorTotal } from './analytics.js';
 import { renderAcademy, renderLesson } from './views/academy.js';
 
 const app = document.getElementById('app');
@@ -78,9 +79,18 @@ async function route(refresh = false) {
     if (myNav !== navId) return;
     window.scrollTo(0, refresh ? scrollY : 0);
     showStatus();
+    if (!refresh) countPage(pageTitle(path));
     return;
   }
   app.innerHTML = '<div class="card"><h2>Page not found</h2><p><a href="#/">Go home</a></p></div>';
+}
+
+// A readable name for the visit counter's dashboard: the page's heading (stock pages are grouped).
+function pageTitle(path) {
+  if (!path || path === '/') return 'Home';
+  if (/^\/stock\//.test(path)) return 'Stock page';
+  const h1 = app.querySelector('h1');
+  return (h1?.childNodes[0]?.textContent || h1?.textContent || document.title).trim() || document.title;
 }
 
 // What each page saves in the browser, so a broken page can offer to reset just its own data.
@@ -221,6 +231,14 @@ async function tick() {
 setInterval(tick, 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
 staticSite.then(showStatus);
+// Visit counter (footer): anonymous, no cookies. Shown once the site has a GoatCounter code.
+if (GOATCOUNTER) {
+  const el = document.getElementById('visitors');
+  const note = 'Visits are counted anonymously (GoatCounter: no cookies, no personal data).';
+  el.textContent = note;
+  el.hidden = false;
+  visitorTotal().then((n) => { if (n) el.textContent = `👀 ${n} visits to StockWise so far. ${note}`; });
+}
 registerServiceWorker();
 initBot(); // AutoPilot keeps paper trading while any StockWise page is open
 initCrypto(); // so does Crypto AutoPilot (24/7)

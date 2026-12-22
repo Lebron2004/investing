@@ -11,10 +11,28 @@ export function toggleWatch(symbol) {
   return next.includes(symbol);
 }
 
+// First visit: what StockWise does and where to start (hidden after "Got it").
+const START = [
+  ['#/desk', '⚡', 'Day Trade Desk', 'Today\'s best day-trade picks from StockWise\'s AI, with an entry, stop and share count for your budget.'],
+  ['#/autopilot', '🤖', 'AutoPilot', 'A trading bot that follows your rules. It trades fake money, and you can test it on past days.'],
+  ['#/copy', '🏛️', 'Copy Congress', 'See the stock trades members of Congress report, and copy them in a practice portfolio.'],
+  ['#/ideas', '💡', 'Top Ideas', 'Large US stocks ranked for short-term trades and long-term holds, with the reasons.'],
+  ['#/practice', '🎯', 'Practice', 'Buy and sell with a fake-money account before risking anything real.'],
+  ['#/academy', '🎓', 'Academy', 'A free course, from "what is a stock?" to your own trading plan.'],
+];
+const welcomeCard = () => `
+    <section class="card welcome" id="welcome">
+      <div class="card-head"><h2>New here? Start with one of these</h2><button class="btn ghost" type="button" id="welcome-done">Got it</button></div>
+      <p class="muted small">StockWise is a free stock and crypto research site for beginners. No sign-up: your settings stay in your browser, and the bots trade fake money.</p>
+      <div class="start-grid">
+        ${START.map(([href, icon, name, blurb]) => `<a class="start-tile" href="${href}"><span class="start-icon" aria-hidden="true">${icon}</span><strong>${name}</strong><span class="small muted">${blurb}</span></a>`).join('')}
+      </div>
+    </section>`;
+
 export async function renderWatchlist(app) {
   const s = settings();
   const list = getWatchlist();
-  app.innerHTML = `
+  app.innerHTML = `${store.get('welcomeDone', false) ? '' : welcomeCard()}
     <section class="hero">
       <div>
         <h1>Your market, simplified</h1>
@@ -52,6 +70,7 @@ export async function renderWatchlist(app) {
       ${list.length ? '' : '<p class="muted">Your watchlist is empty. Use the search bar to find a stock and add it.</p>'}
     </section>`;
 
+  app.querySelector('#welcome-done')?.addEventListener('click', () => { store.set('welcomeDone', true); app.querySelector('#welcome')?.remove(); });
   const form = app.querySelector('#account-form');
   form.addEventListener('change', () => {
     const fd = new FormData(form);

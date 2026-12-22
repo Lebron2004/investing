@@ -49,6 +49,15 @@ GitHub Pages can only host files and can't run `server.js`. So the workflow in `
 
 **Tracking more stocks:** the site includes 133 big stocks plus 17 ETFs (broad market and the 11 sector funds). To add others (for example, ones you own), list them in [`symbols.txt`](symbols.txt), one per line, and commit. They show up after the next run.
 
+**Visit counter:** the site can count visits anonymously with [GoatCounter](https://www.goatcounter.com) (free, no cookies, so no cookie banner). Your GoatCounter dashboard then shows how many people visit, which pages they use and where they came from, and the site footer shows the total.
+1. Sign up at goatcounter.com and pick a code (your dashboard becomes `https://<code>.goatcounter.com`).
+2. In GoatCounter's settings, turn on **Allow adding visitor counts on your website** (for the footer total).
+3. Put the code in `GOATCOUNTER` at the top of [`public/js/analytics.js`](public/js/analytics.js) and commit.
+
+Visits from your own computer (`localhost`) aren't counted. A visit counts once per person per page per session, so the total is page visits, not people.
+
+**Link previews:** `public/og.png` and the tags at the top of `public/index.html` make shared links show a picture and description. If the site moves to a new address, update `og:url` and `og:image` there.
+
 > Pages on a **private** repo needs a paid GitHub plan. On a free account, make the repo public. Your portfolio is still private, because it's stored only in your browser and never in the repo.
 
 ## Run it on your computer

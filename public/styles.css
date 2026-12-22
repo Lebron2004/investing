@@ -127,6 +127,17 @@ label.check:has(span) input { margin-top: 3px; }
 .hero { display: grid; grid-template-columns: 1.4fr 1fr; gap: 24px; align-items: center; margin: 8px 0 20px; }
 .hero h1 { font-size: 2.2rem; }
 .account-card { display: flex; flex-direction: column; gap: 12px; margin: 0; }
+.welcome > p { margin: 0 0 14px; }
+.start-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.start-tile { display: flex; flex-direction: column; gap: 4px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); color: var(--text); }
+.start-tile:hover { text-decoration: none; border-color: var(--accent); }
+.start-tile strong { color: var(--accent); }
+.start-icon { font-size: 1.4rem; line-height: 1; }
+@media (max-width: 600px) {
+  .start-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .start-tile { padding: 10px 12px; }
+  .start-tile .small { display: none; }
+}
 .account-card h3 { margin: 0; }
 
 .notice { padding: 12px 16px; border-radius: 10px; margin-bottom: 16px; border: 1px solid; }
