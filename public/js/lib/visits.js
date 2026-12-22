@@ -61,6 +61,7 @@ export async function fetchVisits({ code, token, now = Date.now(), fetchFn = glo
   return {
     updated: new Date(now).toISOString(),
     timeZone,
+    counted: total.total ?? null, // GoatCounter's own count for the whole range (a cross-check)
     start: first,
     total: days.reduce((t, x) => t + x.visits, 0),
     days,

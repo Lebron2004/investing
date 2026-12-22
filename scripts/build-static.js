@@ -386,7 +386,7 @@ if (!demoOnly && GOATCOUNTER && process.env.GOATCOUNTER_TOKEN) {
     await writeFile(`${out}data/visits.json`, JSON.stringify(v));
     await mkdir(`${root}.cache`, { recursive: true });
     await writeFile(cacheFile, JSON.stringify(v));
-    console.log(`Site stats: ${v.total} visits since ${v.start}, top page ${v.pages[0]?.name ?? 'none yet'}`);
+    console.log(`Site stats: ${v.total} visits since ${v.start} (GoatCounter's own count: ${v.counted}, time zone ${v.timeZone}), top page ${v.pages[0]?.name ?? 'none yet'}`);
   } catch (err) {
     try {
       const last = JSON.parse(await readFile(cacheFile, 'utf8'));
