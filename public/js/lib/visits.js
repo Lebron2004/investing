@@ -16,7 +16,7 @@ async function api(base, token, path, fetchFn, sleep) {
   if (!r.ok) {
     let why = '';
     try { const j = await r.json(); why = j.error || Object.values(j.errors || {}).flat().join(', '); } catch { /* not JSON */ }
-    throw new Error(`GoatCounter ${r.status}${r.status === 401 ? ' (wrong or missing API key)' : r.status === 403 ? ' (the key needs the "Read statistics" permission)' : ''}${why ? `: ${why}` : ''}`);
+    throw new Error(`GoatCounter ${r.status} on ${path.split('?')[0]}${r.status === 401 ? ' (wrong or missing API key)' : r.status === 403 ? ' (the key needs the "Read statistics" permission)' : ''}${why ? `: ${why}` : ''}`);
   }
   return r.json();
 }
