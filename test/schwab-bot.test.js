@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRunner, forecastsCurrent } from '../bot/runner.js';
+import { createRunner, forecastsCurrent, practiceText } from '../bot/runner.js';
 import { bracketOrder, exitOco, flattenOrder, fillPrice, Schwab } from '../bot/schwab.js';
 
 // A pretend Schwab that behaves like the real order API: nested orders get ids, children wait
@@ -53,7 +53,7 @@ const strip = (o) => o && JSON.parse(JSON.stringify(o, (k, v) => (k === 'parent'
 const site = { updated: '2026-10-27T12:00:00Z', stocks: [{ symbol: 'ABC', sector: 'Technology', prevClose: 20, atr: 0.8, pBig: 0.6, dollarVol: 1e9 }], etfs: [] };
 const et = (hhmm, date = '2026-10-27') => Date.parse(`${date}T${String(Number(hhmm.slice(0, 2)) + 4).padStart(2, '0')}:${hhmm.slice(3)}:00Z`); // EDT
 
-function setup(mode = 'live', rules = {}) {
+function setup(mode = 'live', rules = {}, { siteData = site } = {}) {
   const api = new FakeSchwab();
   let time = et('09:35');
   const clock = { set: (t, date) => { time = et(t, date); api.time = time; } };
@@ -61,7 +61,7 @@ function setup(mode = 'live', rules = {}) {
   const state = {};
   const msgs = [], logs = [];
   const runner = createRunner({
-    api, accountHash: 'H', mode, state, save: () => {}, getSiteData: async () => site, notify: (t) => msgs.push(t), log: (t) => logs.push(t),
+    api, accountHash: 'H', mode, state, save: () => {}, getSiteData: async () => siteData, notify: (t) => msgs.push(t), log: (t) => logs.push(t),
     rules: { startCash: 100, budget: 100, riskPct: 0.02, maxDailyLoss: 5, marketFilter: true, ...rules }, now: () => time,
   });
   api.q = { ABC: { c: 20, o: 19.9, h: 20.2, l: 19.8 }, SPY: { c: 500, o: 499, h: 501, l: 498 } };
@@ -660,4 +660,75 @@ test('error messages never show the account code', async () => {
   const s = new Schwab({ appKey: 'K', appSecret: 'S', tokenFile: '/dev/null', fetchImpl });
   s.tokens = { refresh_token: 'r', access_token: 'a', expiresAt: Date.now() + 3600e3, loggedInAt: Date.now() };
   await assert.rejects(s.previewOrder('42F80B4F2E3A6ACBF0D363039215173D41E683E4E392B', {}), (e) => /accounts\/…\/previewOrder failed \(400\): nope/.test(e.message) && !/42F80B/.test(e.message));
+});
+
+test('market hours: Schwab\'s half-day closing time', async () => {
+  const s = new Schwab({ appKey: 'K', appSecret: 'S', callbackUrl: 'https://127.0.0.1', tokenFile: '/dev/null' });
+  s.request = async () => ({ json: { equity: { EQ: { isOpen: true, sessionHours: { regularMarket: [{ start: '2026-12-24T09:30:00-05:00', end: '2026-12-24T13:00:00-05:00' }] } } } } });
+  assert.deepEqual(await s.marketHours('2026-12-24'), { open: true, closeMin: 780 });
+  s.request = async () => ({ json: { equity: { equity: { isOpen: false } } } });
+  assert.deepEqual(await s.marketHours('2026-12-25'), { open: false, closeMin: null });
+});
+
+test('half day: no new buys in the last hour, day trades sold 5 minutes before the 1pm close', async () => {
+  const ctx = setup();
+  ctx.api.marketHours = async () => ({ open: true, closeMin: 780 });
+  await at(ctx, '09:35');
+  assert.equal(ctx.state.today.rules.flatMin, 775);
+  assert.equal(ctx.state.today.rules.lastEntryMin, 720);
+  assert.ok(ctx.logs.some((l) => /Half day: the market closes at 1:00pm/.test(l)));
+  assert.ok(!ctx.logs.some((l) => /practice/.test(l)));
+  await at(ctx, '10:01', { c: 20.1 });
+  await at(ctx, '10:02', { c: 20.25 });
+  const pos = ctx.state.today.positions[0];
+  ctx.api.fill(pos.orderId, 20.26);
+  await at(ctx, '10:03', { c: 20.3 });
+  await at(ctx, '12:54', { c: 20.2 });
+  assert.ok(!pos.flattenOrderId);
+  await at(ctx, '12:55', { c: 20.2 });
+  assert.ok(pos.flattenOrderId, 'sold at 12:55, not 3:55');
+  ctx.api.fill(pos.flattenOrderId, 20.2);
+  await at(ctx, '12:56', { c: 20.2 });
+  assert.ok(!ctx.logs.some((l) => /practice/.test(l)), 'missing price: tries again quietly');
+  await at(ctx, '12:59', { c: 20.2 });
+  await at(ctx, '13:01', { c: 20.2 });
+  assert.ok(ctx.state.today.done, 'the day ends at the 1pm close');
+  assert.equal(ctx.logs.filter((l) => /\[practice\] Trend-and-dip: no up-to-date prices/.test(l)).length, 1, 'no SPYM price: retried, then skipped once');
+  assert.ok(ctx.logs.some((l) => /^Day done/.test(l)));
+  // Without Schwab's answer, the known half days still count.
+  assert.equal(ctx.runner.closeOf('2026-12-24'), 780);
+  assert.equal(ctx.runner.closeOf('2026-12-23'), 960);
+});
+
+test('trend-and-dip practice: works out the rule at 3:55pm, keeps a pretend account, sends no orders', async () => {
+  const siteData = { ...site, market: { spy: { symbol: 'SPY', prevClose: 495, avg200: 480, sum199: 199 * 480 } } };
+  const ctx = setup('live', {}, { siteData });
+  const bars = ctx.api.fiveMinuteBars.bind(ctx.api);
+  let spyBars = [];
+  ctx.api.fiveMinuteBars = async (sym, w) => (sym === 'SPY' ? spyBars : bars(sym, w));
+  const day = async (date, spy) => {
+    ctx.api.q.SPY = spy; ctx.api.q.SPYM = { c: 30, o: 30, h: 30, l: 30 };
+    spyBars = [{ t: Date.parse(`${date}T13:30:00Z`), open: spy.c, high: spy.h, low: spy.l, close: spy.c }];
+    await at(ctx, '09:35', null, date);
+    await at(ctx, '15:55', null, date);
+  };
+  // Above its 200-day average → buy with all the money (3 shares at $30 of $100).
+  await day('2026-10-27', { c: 500, o: 499, h: 501, l: 498 });
+  assert.equal(ctx.state.practice.shares, 3);
+  assert.ok(ctx.logs.some((l) => /^\[practice\] Trend-and-dip would BUY 3 SPYM/.test(l)));
+  // Below it, but closing weak (near the day's low) → keep holding for a day.
+  await day('2026-10-28', { c: 470, o: 479, h: 480, l: 469 });
+  assert.equal(ctx.state.practice.shares, 3);
+  assert.ok(ctx.logs.some((l) => /would keep holding 3 SPYM: .*closing weak/.test(l)));
+  // Below it and not weak → sell.
+  await day('2026-10-29', { c: 470, o: 476, h: 480, l: 465 });
+  assert.equal(ctx.state.practice.shares, 0);
+  assert.equal(ctx.state.practice.trades.length, 1);
+  assert.ok(ctx.logs.some((l) => /would SELL 3 SPYM/.test(l)));
+  assert.equal(ctx.api.sent.length, 0, 'paper only: no orders');
+  await at(ctx, '15:56', null, '2026-10-29');
+  assert.equal(ctx.state.practice.days.length, 3, 'once a day');
+  await at(ctx, '16:01', null, '2026-10-29');
+  assert.ok(ctx.logs.some((l) => /^Day done.*Trend-and-dip practice \(since 2026-10-27\): pretend \$\d+\.\d\d .*in cash, 1 trade/.test(l)));
+  assert.match(practiceText(null), /at 3:55pm/);
 });

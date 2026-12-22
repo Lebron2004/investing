@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { closePlace, trendDipSignal, replayTrendDip } from '../public/js/lib/trenddip.js';
+import { trendDipNow, closePlace, trendDipSignal, replayTrendDip } from '../public/js/lib/trenddip.js';
 import { trendText } from '../bot/runner.js';
 
 // Weekday trading days from 2026-01-01.
@@ -70,4 +70,16 @@ test('bot line: says what each paper account did, and waits for the first close'
   assert.match(line, /QQQM \$990\.00 \(−1\.0%/);
   assert.match(line, /in cash/);
   assert.match(line, /Paper only/);
+});
+
+test('trend-and-dip now: the live price completes the 200-day average', () => {
+  const past = { sum199: 199 * 100 };
+  const up = trendDipNow({ price: 110, high: 111, low: 108 }, past);
+  assert.ok(up.hold && up.above);
+  assert.equal(Math.round(up.average * 100) / 100, 100.05);
+  const weak = trendDipNow({ price: 90, high: 95, low: 89.5 }, past);
+  assert.ok(weak.hold && !weak.above && weak.place < 0.2);
+  assert.equal(trendDipNow({ price: 90, high: 95, low: 85 }, past).hold, false);
+  assert.equal(trendDipNow({ price: 99, high: 100, low: 98 }, { avg200: 98 }).above, true, 'older website: yesterday\'s average');
+  assert.equal(trendDipNow({ price: 99 }, {}), null);
 });

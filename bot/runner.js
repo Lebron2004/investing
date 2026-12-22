@@ -16,6 +16,7 @@ import {
   blockEntries, applyLearned, sizeForAccount, heldCost, brokerFilled, brokerCancelled, brokerExit, triggerOf, OPEN_MIN,
 } from '../public/js/lib/autopilot.js';
 import { nyDayMinute } from '../lib/replay-data.js';
+import { trendDipNow, TREND_DIP } from '../public/js/lib/trenddip.js';
 import { bracketOrder, exitOco, marketSell, marketBuy, flattenOrder, fillPrice, isDone, LoginNeeded, NetworkError } from './schwab.js';
 
 const r2 = (n) => Math.round(n * 100) / 100;
@@ -28,6 +29,11 @@ const ENTRY_TIMEOUT_MS = 90e3; // cancel a buy that hasn't filled in 90 seconds 
 // the next open, before the day's trading starts. It never uses borrowed money.
 export const PARK_FUND = 'SPYM';
 const PARK_WAIT_MIN = 10; // in the morning, wait up to 10 minutes for the sale before trading starts
+// Half days (the market closes at 1pm). Schwab's market hours say so each morning; this list is only
+// the fallback if that call fails.
+const EARLY_CLOSE = { '2026-11-27': 780, '2026-12-24': 780, '2027-11-26': 780 };
+// Trend-and-dip practice: the S&P 500 fund that gives the signal, and the cheap one it would buy.
+const TREND_SIGNAL = 'SPY', TREND_FUND = 'SPYM';
 const clean = (n) => Math.round(n * 1e6) / 1e6;
 const heldIn = (a, symbol) => (a?.positions || []).find((p) => p.instrument?.symbol === symbol)?.longQuantity ?? 0;
 
@@ -73,10 +79,13 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
       endDay(st.today, st.account, { note: 'closed at the last price the bot saw' });
       st.today = null;
     }
-    if (!clock.open) {
-      if (st.today && !st.today.done && clock.minutes >= 960) {
-        const sum = endDay(st.today, st.account);
-        if (sum) say(`Day done: ${sum.trades} trade${sum.trades === 1 ? '' : 's'}, ${sum.pl >= 0 ? '+' : '−'}$${Math.abs(sum.pl).toFixed(2)}.${heldText(sum.holding)}${parkText(st.park, sum.day)}`, { push: true });
+    // Holiday or half day? Asked once a day, as the session starts.
+    if (clock.open && st.closedDay !== clock.day && !(await openToday(clock))) return save(st);
+    const closeMin = closeOf(clock.day);
+    if (!clock.open || clock.minutes >= closeMin) {
+      if (st.today && !st.today.done && clock.minutes >= closeMin) {
+        const sum = endDay(st.today, st.account, { m: closeMin });
+        if (sum) say(`Day done: ${sum.trades} trade${sum.trades === 1 ? '' : 's'}, ${sum.pl >= 0 ? '+' : '−'}$${Math.abs(sum.pl).toFixed(2)}.${heldText(sum.holding)}${parkText(st.park, sum.day)}${st.practice ? ` ${practiceText(st.practice)}` : ''}`, { push: true });
       }
       return save(st);
     }
@@ -144,8 +153,10 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
       }
     }
     if (st.park) await tendPark(clock);
+    // Trend-and-dip practice, 5 minutes before the close (paper only: it never sends an order).
+    if (m >= closeMin - 5 && st.practiceDay !== clock.day) await practiceTrend(clock, s, m >= closeMin - 1);
     // After the close-out, park the spare cash overnight (once a day, only with nothing else to do).
-    if (m > s.rules.flatMin && m <= 958 && !s.parkTried && !st.park && st.parkOff?.symbol !== PARK_FUND && s.rules.parkOvernight && !s.rules.cashAccount
+    if (m > s.rules.flatMin && m <= closeMin - 2 && !s.parkTried && !st.park && st.parkOff?.symbol !== PARK_FUND && s.rules.parkOvernight && !s.rules.cashAccount
       && !s.stopped && !(s.rules.moodGuard && s.mood === 'fearful') && s.positions.every((p) => p.overnight)) {
       s.parkTried = true;
       try { await parkCash(s); } catch (err) {
@@ -158,13 +169,74 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
 
   async function openToday(clock) {
     if (st.openDay === clock.day) return true;
-    if (!(await api.marketOpenToday(clock.day).catch(() => true))) {
+    const hours = api.marketHours ? await api.marketHours(clock.day).catch(() => null) : null;
+    if (!(hours ? hours.open : await api.marketOpenToday(clock.day).catch(() => true))) {
       st.closedDay = clock.day;
       say(`Market holiday today (${clock.day}). Sleeping.`);
       return false;
     }
     st.openDay = clock.day;
+    const cm = hours?.closeMin >= OPEN_MIN + 120 && hours.closeMin <= 960 ? hours.closeMin : EARLY_CLOSE[clock.day] ?? 960;
+    st.hours = { day: clock.day, closeMin: cm };
+    if (cm < 960) say(`Half day: the market closes at ${fmtMin(cm)} today. Day trades are sold by ${fmtMin(cm - 5)} at the latest, with no new buys after ${fmtMin(cm - 60)}.`, { push: true });
     return true;
+  }
+  // Today's closing time in New York minutes (960 = 4pm, 780 on a half day).
+  function closeOf(day) {
+    return st.hours?.day === day ? st.hours.closeMin : EARLY_CLOSE[day] ?? 960;
+  }
+
+  // Trend-and-dip practice (paper only). 5 minutes before the close it works out what the rule would
+  // do with this account's money (the S&P 500 against its 200-day average, and whether today is
+  // closing weak) and keeps a pretend account, so the real version can be checked before it ever
+  // trades real money. The website's paper test does the same from the actual closing prices.
+  async function practiceTrend(clock, s, lastTry) {
+    const fresh = (q) => q && q.c > 0 && now() - q.t * 1000 < 10 * 60e3;
+    let q = {};
+    try { q = await api.quotes([TREND_SIGNAL, TREND_FUND]); } catch (err) {
+      if (err instanceof LoginNeeded) throw err;
+    }
+    const spy = q[TREND_SIGNAL], fund = q[TREND_FUND];
+    if (!fresh(spy) || !fresh(fund) || !(s.trend?.sum199 > 0 || s.trend?.avg200 > 0)) {
+      if (!lastTry) return; // try again on the next round, until a minute before the close
+      st.practiceDay = clock.day;
+      say(`[practice] Trend-and-dip: no ${!fresh(spy) || !fresh(fund) ? 'up-to-date prices' : '200-day average from the website'} today, so the practice skips today.`);
+      return;
+    }
+    // Today's high and low in regular hours (Schwab's quote can include early trading).
+    let high = spy.h, low = spy.l;
+    try {
+      const bars = (await api.fiveMinuteBars(TREND_SIGNAL, { start: now() - 864e5, end: now() })).filter((b) => { const x = nyDayMinute(b.t); return x.day === clock.day && x.m >= OPEN_MIN; });
+      if (bars.length) { high = Math.max(...bars.map((b) => b.high)); low = Math.min(...bars.map((b) => b.low)); }
+    } catch (err) { if (err instanceof LoginNeeded) throw err; }
+    const sig = trendDipNow({ price: spy.c, high, low }, s.trend);
+    st.practiceDay = clock.day;
+    const p = (st.practice ??= { start: clock.day, startCash: r2(s.rules.budget), cash: r2(s.rules.budget), shares: 0, entry: 0, buyDay: null, trades: [], days: [] });
+    const px = fund.c, cost = TREND_DIP.cost;
+    let action, did = false;
+    if (sig.hold && !p.shares) {
+      const n = Math.floor(p.cash / (px * (1 + cost)));
+      if (n > 0) {
+        Object.assign(p, { shares: n, entry: r2(px * (1 + cost)), buyDay: clock.day });
+        p.cash = r2(p.cash - n * p.entry);
+        action = `would BUY ${n} ${TREND_FUND} at about $${px.toFixed(2)} ($${(n * px).toFixed(2)})`;
+        did = true;
+      } else action = `would buy ${TREND_FUND}, but $${p.cash.toFixed(2)} doesn't cover one share ($${px.toFixed(2)})`;
+    } else if (!sig.hold && p.shares) {
+      const exit = r2(px * (1 - cost)), pl = r2((exit - p.entry) * p.shares);
+      p.trades.push({ buyDay: p.buyDay, sellDay: clock.day, shares: p.shares, entry: p.entry, exit, pl });
+      p.trades = p.trades.slice(-50);
+      action = `would SELL ${p.shares} ${TREND_FUND} at about $${px.toFixed(2)} (${pl >= 0 ? '+' : '−'}$${Math.abs(pl).toFixed(2)})`;
+      Object.assign(p, { cash: r2(p.cash + p.shares * exit), shares: 0, entry: 0, buyDay: null });
+      did = true;
+    } else action = p.shares ? `would keep holding ${p.shares} ${TREND_FUND}` : 'would stay in cash';
+    const value = r2(p.cash + p.shares * px);
+    p.days = [...p.days.filter((d) => d.day !== clock.day), { day: clock.day, hold: sig.hold, spy: spy.c, avg: r2(sig.average), place: Math.round(sig.place * 100) / 100, fund: px, value }].slice(-60);
+    const vs = `SPY $${spy.c.toFixed(2)}, 200-day average $${sig.average.toFixed(2)}`;
+    const why = sig.above ? `the S&P 500 is above its 200-day average (${vs})`
+      : sig.hold ? `the S&P 500 is below its 200-day average (${vs}), but closing weak (${Math.round(sig.place * 100)}% up its range today), which tends to bounce`
+        : `the S&P 500 is below its 200-day average (${vs})`;
+    say(`[practice] Trend-and-dip ${action}: ${why}. Pretend account $${value.toFixed(2)} (started with $${p.startCash.toFixed(2)} on ${p.start}). Paper only: no order sent.`, { push: did });
   }
 
   async function startDay(clock) {
@@ -218,9 +290,16 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
     // Whole shares only: Schwab's fractional shares can't carry a stop-loss or bracket order.
     if (dayRules.fractional) say('Your rules allow fractional shares, but the Schwab bot always buys whole shares (Schwab can\'t attach a stop-loss to a partial share).');
     dayRules.fractional = false;
+    // Half day: sell by 5 minutes before the early close, and no new buys in the last hour.
+    const closeMin = closeOf(clock.day);
+    if (closeMin < 960) {
+      dayRules.flatMin = Math.min(dayRules.flatMin, closeMin - 5);
+      dayRules.lastEntryMin = Math.min(dayRules.lastEntryMin, closeMin - 60);
+    }
     const { watch, newsSkips } = pickWatchlist(recs, dayRules, st.account);
     st.today = newDay(clock.day, watch, dayRules, st.account, { broker: true, mood: data.market?.mood, guarded: newsSkips });
     st.today.spyAvg200 = data.market?.spy?.avg200 ?? null; // for tonight's parking (uptrend only)
+    st.today.trend = { sum199: data.market?.spy?.sum199 ?? null, avg200: data.market?.spy?.avg200 ?? null }; // trend-and-dip practice
     if (data.market?.mood && dayRules.moodGuard && data.market.mood.level !== 'calm') say(`Market mood: ${data.market.mood.level}. ${data.market.mood.level === 'fearful' ? 'Sitting out today.' : data.market.mood.level === 'nervous' ? 'Half-size trades today.' : ''}`);
     if (pdtUsed != null) st.today.pdtUsed = Math.max(st.today.pdtUsed, pdtUsed);
     for (const p of st.today.positions.filter((x) => x.fromDay)) say(`Still holding ${p.shares} ${p.symbol} from ${p.fromDay} (bought at $${p.entry.toFixed(2)}). Stop $${p.stop}, target $${p.target}. It's sold by ${fmtMin(st.today.rules.flatMin)} today at the latest.`);
@@ -393,7 +472,7 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
       await placedExits(pos, id);
     }
     holdOvernight(s, pos, m, q.c);
-    say(`${live ? '' : '[dry run] '}Keeping ${pos.shares} ${pos.symbol} overnight: up $${((q.c - pos.entry) * pos.shares).toFixed(2)}. Its stop $${pos.stop} and target $${pos.target} stay at Schwab (good till cancelled). Start the bot tomorrow morning: it sells by ${fmtMin(s.rules.flatMin)} at the latest.`, { push: true });
+    say(`${live ? '' : '[dry run] '}Keeping ${pos.shares} ${pos.symbol} overnight: up $${((q.c - pos.entry) * pos.shares).toFixed(2)}. Its stop $${pos.stop} and target $${pos.target} stay at Schwab (good till cancelled). Start the bot tomorrow morning: it sells by ${fmtMin(rules.flatMin)} at the latest.`, { push: true });
   }
 
   // Records a new stop/target pair. The order is already at Schwab, so a failed lookup of its leg ids
@@ -611,7 +690,7 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
     save(st);
   }
 
-  return { tick, stopAll, state: st, live };
+  return { tick, stopAll, state: st, live, closeOf };
 }
 
 // One line about the dip-buy paper test (the website's data/dipbuy.json), shown when the bot starts.
@@ -631,6 +710,14 @@ export function trendText(d) {
   const pc = (x) => `${x >= 0 ? '+' : '−'}${Math.abs(x * 100).toFixed(1)}%`;
   const one = (r) => `${r.fund} $${r.value.toFixed(2)} (${pc(r.ret)}${r.hold ? ` vs ${pc(r.hold.ret)} just holding` : ''}, ${r.position ? `holding ${r.position.shares} share${r.position.shares === 1 ? '' : 's'}` : 'in cash'}${r.trades.length ? `, ${r.trades.length} trade${r.trades.length === 1 ? '' : 's'}, ${r.won} won` : ''})`;
   return `Trend-and-dip paper test (since ${day(d.start)}, through ${day(d.lastDay)}'s close): pretend $${d.sp.startCash} in ${one(d.sp)}; pretend $${d.nq.startCash.toLocaleString('en-US')} in ${one(d.nq)}. Paper only: your real money keeps day trading.`;
+}
+
+// One line about the trend-and-dip practice (the bot's own pretend account, worked out at 3:55pm).
+export function practiceText(p) {
+  if (!p) return 'Trend-and-dip practice: at 3:55pm (12:55pm on half days) the bot works out what the rule would do with your money and keeps a pretend account. Paper only: no orders.';
+  const value = p.days.at(-1)?.value ?? p.startCash;
+  const ret = value / p.startCash - 1, won = p.trades.filter((t) => t.pl > 0).length;
+  return `Trend-and-dip practice (since ${p.start}): pretend $${value.toFixed(2)} (${ret >= 0 ? '+' : '−'}${Math.abs(ret * 100).toFixed(1)}% on $${p.startCash.toFixed(2)}), ${p.shares ? `holding ${p.shares} ${TREND_FUND}` : 'in cash'}${p.trades.length ? `, ${p.trades.length} trade${p.trades.length === 1 ? '' : 's'}, ${won} won` : ''}. Paper only: no orders.`;
 }
 
 function parkText(park, day) {

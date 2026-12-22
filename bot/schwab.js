@@ -201,6 +201,19 @@ export class Schwab {
     const eq = json?.equity?.EQ ?? json?.equity?.equity ?? Object.values(json?.equity || {})[0];
     return eq ? !!eq.isOpen : true;
   }
+  // Open today, and the regular session's closing time in New York minutes (780 on a 1pm half day).
+  async marketHours(day) {
+    const { json } = await this.request('GET', `/marketdata/v1/markets?markets=equity&date=${day}`);
+    const eq = json?.equity?.EQ ?? json?.equity?.equity ?? Object.values(json?.equity || {})[0];
+    if (!eq) return { open: true, closeMin: null };
+    const end = Date.parse(eq.sessionHours?.regularMarket?.[0]?.end ?? '');
+    let closeMin = null;
+    if (Number.isFinite(end)) {
+      const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date(end)).map((x) => [x.type, x.value]));
+      closeMin = (Number(p.hour) % 24) * 60 + Number(p.minute);
+    }
+    return { open: !!eq.isOpen, closeMin };
+  }
 }
 
 export class LoginNeeded extends Error {}

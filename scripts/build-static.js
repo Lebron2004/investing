@@ -311,7 +311,10 @@ const clock = nyClock();
     const prev = done.at(-1);
     // The 200-day average of the closes (the bot parks cash overnight only while SPY is above it).
     const avg200 = done.length >= 200 ? Math.round(done.slice(-200).reduce((t, x) => t + x.close, 0) / 200 * 100) / 100 : null;
-    return { symbol: sym, prevClose: prev.close, avg200, intraday: clock.open ? intraday.get(sym) || null : null };
+    // The last 199 closes added up: with today's price they make today's 200-day average (the bot's
+    // trend-and-dip practice works it out a few minutes before the close).
+    const sum199 = done.length >= 199 ? Math.round(done.slice(-199).reduce((t, x) => t + x.close, 0) * 100) / 100 : null;
+    return { symbol: sym, prevClose: prev.close, avg200, sum199, intraday: clock.open ? intraday.get(sym) || null : null };
   };
   const { w: _w, b: _b, ...bigInfo } = model?.big || {};
   const { w: _w2, b: _b2, ...upInfo } = model?.up || {};

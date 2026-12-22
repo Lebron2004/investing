@@ -17,7 +17,7 @@ import { readFile, writeFile, appendFile, mkdir, rm, access } from 'node:fs/prom
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
 import { Schwab, LoginNeeded } from './schwab.js';
-import { createRunner, dipText, trendText } from './runner.js';
+import { createRunner, dipText, trendText, practiceText } from './runner.js';
 import { normalizeRules, DEFAULT_RULES, fmtMin } from '../public/js/lib/autopilot.js';
 import { nyClock } from '../public/js/lib/daytrade.js';
 
@@ -173,7 +173,8 @@ async function check(args) {
   console.log(`Account type: ${a?.type} · cash available to trade: $${(b.cashAvailableForTrading ?? b.availableFunds ?? 0).toFixed(2)}${a?.roundTrips != null ? ` · day trades (5 days): ${a.roundTrips}` : ''}`);
   const q = await api.quotes(['SPY']);
   console.log(`Market data: SPY $${q.SPY?.c ?? '?'}`);
-  console.log(`Market open today: ${await api.marketOpenToday(nyClock().day)}`);
+  const hours = await api.marketHours(nyClock().day);
+  console.log(`Market open today: ${hours.open}${hours.open && hours.closeMin && hours.closeMin < 960 ? ` (half day: closes at ${Math.floor(hours.closeMin / 60) - 12}:${String(hours.closeMin % 60).padStart(2, '0')}pm)` : ''}`);
   const r = await rules();
   console.log(`Sizing: ${sizingText(r)}`);
   console.log(`Markets: ${r.allow.length ? `only ${r.allow.join(', ')}` : r.sectors ? r.sectors.join(', ') : 'all sectors'} · loss guards: news ${r.newsGuard ? 'on' : 'off'}, earnings ${r.earningsGuard ? 'on' : 'off'}, market mood ${r.moodGuard ? 'on' : 'off'}`);
@@ -239,6 +240,8 @@ async function status() {
   if (st.park) console.log(`Parked overnight (${st.park.day}): ${st.park.legs.filter((l) => !l.done).map((l) => `${l.shares} ${l.symbol}`).join(', ') || 'being sold'}`);
   if (st.parkStats) console.log(`Overnight parking so far: ${st.parkStats.nights} night(s), ${st.parkStats.pl >= 0 ? '+' : '−'}$${Math.abs(st.parkStats.pl).toFixed(2)}`);
   if (st.parkOff) console.log(`Overnight parking is off: ${st.parkOff.why}`);
+  console.log(practiceText(st.practice));
+  for (const d of st.practice?.days?.slice(-5) || []) console.log(`  ${d.day}: SPY $${d.spy} vs 200-day average $${d.avg} → ${d.hold ? 'hold' : 'cash'} · pretend account $${d.value.toFixed(2)}`);
   if (!s) return console.log('No trading day recorded yet.');
   console.log(`${s.day} (${c.mode}): ${s.trades} trade(s), realized ${s.realized >= 0 ? '+' : '−'}$${Math.abs(s.realized).toFixed(2)}${s.halted ? ` · ${s.halted}` : ''}`);
   for (const p of s.positions) console.log(`  holding ${p.shares} ${p.symbol} @ $${p.entry} · stop $${p.stop} · target $${p.target}`);
@@ -311,6 +314,7 @@ async function run(args = []) {
         const r = await fetch(`${c.siteUrl}/data/trenddip.json?t=${Date.now()}`, { cache: 'no-store' });
         await logger(trendText(r.ok ? await r.json() : null));
       } catch { /* offline: skip it today */ }
+      await logger(practiceText(runner.state.practice)); // the bot's own trend-and-dip practice (paper only)
       const left = api.daysLeft();
       if (left > 0 && left < 1.5) { await logger(todayOnly ? `Heads-up: the weekly Schwab login runs out in ${(left * 24).toFixed(0)} hours. Nothing to do today: the next Start AutoPilot asks you to log in first (about a minute).` : `⚠ Schwab login expires in ${(left * 24).toFixed(0)} hours. Run: node bot/schwab-bot.js login`); if (!todayOnly) notify(`Log in to Schwab again soon (expires in ${(left * 24).toFixed(0)}h): node bot/schwab-bot.js login`); }
     }
@@ -352,7 +356,7 @@ async function run(args = []) {
       const now = nyClock();
       const done = now.weekend ? 'The market is closed today (weekend).'
         : runner.state.closedDay === now.day ? 'The market is closed today (holiday).'
-          : now.minutes >= 962 && (!runner.state.today || runner.state.today.day !== now.day || runner.state.today.done)
+          : now.minutes >= (runner.closeOf?.(now.day) ?? 960) + 2 && (!runner.state.today || runner.state.today.day !== now.day || runner.state.today.done)
             ? (runner.state.today?.day === now.day ? 'The market has closed. Done for today.' : 'The market already closed for today. Start it again tomorrow morning.') : null;
       if (done) {
         const sum = runner.state.account?.days?.at(-1);

@@ -18,10 +18,22 @@ export function trendDipSignal(bars, i, { avg = TREND_DIP.avg, weak = TREND_DIP.
   let s = 0;
   for (let k = i - avg + 1; k <= i; k++) s += bars[k].close;
   const average = s / avg, b = bars[i], place = closePlace(b), above = b.close > average;
-  return {
-    day: b.day, hold: above || place < weak, above, average, place,
-    why: above ? 'above its 200-day average' : place < weak ? 'below its 200-day average, but it closed weak: hold for a day' : 'below its 200-day average',
-  };
+  return { day: b.day, hold: above || place < weak, above, average, place, why: whyText(above, place < weak) };
+}
+
+const whyText = (above, weakClose) => (above ? 'above its 200-day average' : weakClose ? 'below its 200-day average, but it closed weak: hold for a day' : 'below its 200-day average');
+
+/**
+ * The same rule a few minutes before the close, from the live price (the bot's practice mode).
+ * today: { price, high, low } so far today; past: { sum199 } (the last 199 closes added up, so
+ * today's price completes the 200-day average) or, from an older website, { avg200 }.
+ */
+export function trendDipNow({ price, high, low } = {}, { sum199, avg200 } = {}, { avg = TREND_DIP.avg, weak = TREND_DIP.weak } = {}) {
+  const average = sum199 > 0 ? (sum199 + price) / avg : avg200;
+  if (!(price > 0) || !(average > 0)) return null;
+  const place = closePlace({ high: Math.max(high || price, price), low: Math.min(low || price, price), close: price });
+  const above = price > average;
+  return { hold: above || place < weak, above, average, place, why: whyText(above, place < weak) };
 }
 
 /**
