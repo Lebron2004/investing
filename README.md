@@ -54,6 +54,8 @@ GitHub Pages can only host files and can't run `server.js`. So the workflow in `
 2. In GoatCounter's settings, turn on **Allow adding visitor counts on your website** (for the footer total).
 3. Put the code in `GOATCOUNTER` at the top of [`public/js/analytics.js`](public/js/analytics.js) and commit.
 
+**Stats page:** StockWise has its own stats page at `#/stats` (not in the menu): visits per day, most-used pages, where visitors come from, devices and countries. GoatCounter still does the counting; the site build reads the numbers from GoatCounter's API. To switch it on, create a GoatCounter API key with only **Read statistics** ticked (your account name at the top → API), and save it in GitHub as a repository secret named `GOATCOUNTER_TOKEN` (Settings → Secrets and variables → Actions). The key stays in GitHub Actions and is never published. Opening the stats page doesn't count as a visit.
+
 Visits from your own computer (`localhost`) aren't counted. A visit counts once per person per page per session, so the total is page visits, not people.
 
 **Link previews:** `public/og.png` and the tags at the top of `public/index.html` make shared links show a picture and description. If the site moves to a new address, update `og:url` and `og:image` there.

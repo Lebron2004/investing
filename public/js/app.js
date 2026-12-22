@@ -17,6 +17,7 @@ import { renderInvestors } from './views/investors.js';
 import { renderCopy } from './views/copy.js';
 import { renderCrypto } from './views/crypto.js';
 import { renderNews } from './views/news.js';
+import { renderStats } from './views/stats.js';
 import { initCrypto } from './cryptorunner.js';
 import { initBot } from './bot.js';
 import { registerServiceWorker } from './install.js';
@@ -47,6 +48,7 @@ const routes = [
   [/^\/copy$/, 'ideas', () => renderCopy(app)],
   [/^\/crypto$/, 'autopilot', () => renderCrypto(app)],
   [/^\/news$/, 'news', () => renderNews(app)],
+  [/^\/stats$/, 'stats', () => renderStats(app)],
   [/^\/tools$/, 'tools', (m, q) => renderTools(app, q)],
   [/^\/class$/, 'academy', (m, q) => renderClass(app, q)],
   [/^\/academy$/, 'academy', () => renderAcademy(app)],
@@ -79,7 +81,7 @@ async function route(refresh = false) {
     if (myNav !== navId) return;
     window.scrollTo(0, refresh ? scrollY : 0);
     showStatus();
-    if (!refresh) countPage(pageTitle(path));
+    if (!refresh && path !== '/stats') countPage(pageTitle(path)); // checking the stats isn't a visit
     return;
   }
   app.innerHTML = '<div class="card"><h2>Page not found</h2><p><a href="#/">Go home</a></p></div>';

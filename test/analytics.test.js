@@ -29,3 +29,62 @@ test('visit counter: off until the site has a GoatCounter code', async () => {
   if (GOATCOUNTER) return; // set: counted for real in the browser
   await countPage(); // must not touch the page or the network
 });
+
+import { fetchVisits, visitTotals } from '../public/js/lib/visits.js';
+
+// A pretend GoatCounter API that answers like the real one (see its api.json).
+function fakeGoatCounter(overrides = {}) {
+  const asked = [];
+  const replies = {
+    'stats/total': { total: 57, total_events: 2, total_utc: 57, stats: [{ day: '2026-12-22', daily: 20, hourly: [] }, { day: '2026-12-24', daily: 37, hourly: [] }] },
+    'stats/hits': { more: false, total: 57, hits: [
+      { path: '/investing/#/autopilot', title: 'AutoPilot', count: 21, event: false },
+      { path: '/investing/#/', title: 'Home', count: 30, event: false },
+      { path: 'signup-click', title: 'signup', count: 2, event: true },
+      { path: '/investing/#/desk', title: '', count: 4, event: false },
+    ] },
+    'stats/toprefs': { stats: [{ name: '', count: 40 }, { name: 'reddit.com', count: 12 }, { name: 'google.com', count: 0 }] },
+    'stats/sizes': { stats: [{ name: 'Phones', count: 33 }, { name: 'Computer monitors', count: 24 }] },
+    'stats/systems': { stats: [{ name: 'iOS', count: 30 }] },
+    'stats/locations': { stats: [{ name: 'United States', count: 50 }, { name: '', count: 7 }] },
+    ...overrides,
+  };
+  const fetchFn = async (url, opts) => {
+    asked.push({ url, auth: opts?.headers?.Authorization });
+    const key = url.split('/api/v0/')[1].split('?')[0];
+    const body = replies[key];
+    if (typeof body === 'number') return { ok: false, status: body, json: async () => ({ error: 'nope' }) };
+    return { ok: true, status: 200, json: async () => body };
+  };
+  return { asked, fetchFn };
+}
+
+test('site stats: built from GoatCounter\'s API with a read-only key', async () => {
+  const gc = fakeGoatCounter();
+  const now = Date.parse('2026-12-25T15:20:00Z');
+  const v = await fetchVisits({ code: 'stockwise-app', token: 'KEY', now, fetchFn: gc.fetchFn, sleep: async () => {} });
+  assert.ok(gc.asked.every((a) => a.auth === 'Bearer KEY' && a.url.startsWith('https://stockwise-app.goatcounter.com/api/v0/stats/')));
+  assert.match(gc.asked[0].url, /start=2026-12-22T00:00:00Z&end=2026-12-25T16:00:00Z/, 'hour-rounded range from the day counting started');
+  assert.equal(v.total, 57, 'all time = the days added up (matches the chart)');
+  assert.deepEqual(v.days, [
+    { day: '2026-12-22', visits: 20 }, { day: '2026-12-23', visits: 0 }, { day: '2026-12-24', visits: 37 }, { day: '2026-12-25', visits: 0 },
+  ], 'days without visits filled in, up to today');
+  assert.deepEqual(v.pages, [
+    { name: 'Home', path: '#/', visits: 30 }, { name: 'AutoPilot', path: '#/autopilot', visits: 21 }, { name: '#/desk', path: '#/desk', visits: 4 },
+  ], 'busiest first; untitled pages named by address; events are not pages');
+  assert.deepEqual(v.referrers.map((r) => r.name), ['Direct (typed in, a bookmark or an app)', 'reddit.com'], 'empty name = direct; zero rows dropped');
+  assert.deepEqual(v.countries.at(-1), { name: 'Unknown', visits: 7 });
+  assert.equal(v.devices[0].name, 'Phones');
+  assert.ok(!JSON.stringify(v).includes('KEY'), 'the key never ends up in the published file');
+
+  const t = visitTotals(v);
+  assert.deepEqual([t.today, t.week, t.month, t.all], [0, 57, 57, 57]);
+  assert.deepEqual(t.best, { day: '2026-12-24', visits: 37 });
+});
+
+test('site stats: a bad key gives a clear message without the key in it', async () => {
+  for (const [status, hint] of [[401, /wrong or missing API key/], [403, /Read statistics/]]) {
+    const gc = fakeGoatCounter({ 'stats/total': status });
+    await assert.rejects(fetchVisits({ code: 'x', token: 'SECRET123', fetchFn: gc.fetchFn, sleep: async () => {} }), (err) => hint.test(err.message) && !err.message.includes('SECRET123'));
+  }
+});

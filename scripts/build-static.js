@@ -24,6 +24,8 @@ import { summarizeNews, marketMood, trainNewsModel, scoreHeadline } from '../pub
 import { replayDip, dipSignals } from '../public/js/lib/dipbuy.js';
 import { MEME_TEST, memeTest } from '../public/js/lib/cryptobot.js';
 import { history as coinHistory } from '../public/js/cryptodata.js';
+import { GOATCOUNTER } from '../public/js/analytics.js';
+import { fetchVisits } from '../public/js/lib/visits.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const out = `${root}dist/`;
@@ -372,6 +374,25 @@ if (!demoOnly) {
     console.log(`Meme-coin paper test: ${result.bots.map((b) => `${b.name} $${b.value.toFixed(2)}`).join(', ')}${failed.length ? ` (no prices for ${failed.join(', ')})` : ''} in ${((Date.now() - started) / 1000).toFixed(1)}s`);
   } catch (err) {
     console.log(`Meme-coin paper test skipped this time: ${err.message}`);
+  }
+}
+
+// Site stats (#/stats): visit numbers from GoatCounter's API, when the GOATCOUNTER_TOKEN secret
+// (a read-only GoatCounter API key) is set. If GoatCounter can't be reached, the last numbers stay up.
+if (!demoOnly && GOATCOUNTER && process.env.GOATCOUNTER_TOKEN) {
+  const cacheFile = `${root}.cache/visits.json`;
+  try {
+    const v = await fetchVisits({ code: GOATCOUNTER, token: process.env.GOATCOUNTER_TOKEN });
+    await writeFile(`${out}data/visits.json`, JSON.stringify(v));
+    await mkdir(`${root}.cache`, { recursive: true });
+    await writeFile(cacheFile, JSON.stringify(v));
+    console.log(`Site stats: ${v.total} visits since ${v.start}, top page ${v.pages[0]?.name ?? 'none yet'}`);
+  } catch (err) {
+    try {
+      const last = JSON.parse(await readFile(cacheFile, 'utf8'));
+      await writeFile(`${out}data/visits.json`, JSON.stringify({ ...last, stale: true }));
+    } catch { /* no earlier numbers */ }
+    console.log(`::warning::Site stats not updated this time: ${err.message}`);
   }
 }
 

@@ -163,6 +163,12 @@ export async function getMemeTest() {
   const r = await fetch(`data/memecoins.json?t=${Date.now()}`, { cache: 'no-store' }).catch(() => null);
   return r?.ok ? r.json() : null;
 }
+// Site stats for #/stats (built from GoatCounter's API by the site build); null until set up.
+export async function getVisits() {
+  if (!(await staticSite)) return null;
+  const r = await fetch(`data/visits.json?t=${Date.now()}`, { cache: 'no-store' }).catch(() => null);
+  return r?.ok ? r.json() : null;
+}
 export async function getDipBuy() {
   if (!(await staticSite)) return null;
   const r = await fetch(`data/dipbuy.json?t=${Date.now()}`, { cache: 'no-store' }).catch(() => null);
