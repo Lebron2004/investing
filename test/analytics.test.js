@@ -104,3 +104,48 @@ test('site stats: a bad key gives a clear message without the key in it', async 
     await assert.rejects(fetchVisits({ code: 'x', token: 'SECRET123', fetchFn: gc.fetchFn, sleep: async () => {} }), (err) => hint.test(err.message) && !err.message.includes('SECRET123'));
   }
 });
+
+import { sendHit, trackerGet, TRACKER } from '../public/js/analytics.js';
+import { fromTracker } from '../public/js/lib/visits.js';
+
+test('own tracker: one small message per page, where they came from only on arrival', () => {
+  const sent = [];
+  const nav = { sendBeacon: (url, body) => { sent.push({ url, body: JSON.parse(body) }); return true; }, webdriver: false };
+  const doc = { referrer: 'https://www.reddit.com/r/stocks/' };
+  const opts = { tracker: 'https://t.example.workers.dev', nav, doc, scr: { width: 390 } };
+  assert.equal(sendHit({ path: '/investing/#/', title: 'Home' }, opts), true);
+  sendHit({ path: '/investing/#/autopilot', title: 'AutoPilot' }, opts);
+  assert.equal(sent[0].url, 'https://t.example.workers.dev/hit');
+  assert.deepEqual(sent[0].body, { p: '/investing/#/', t: 'Home', r: 'https://www.reddit.com/r/stocks/', w: 390, b: 0 });
+  assert.equal(sent[1].body.r, '', 'moving around the site isn\'t a new arrival');
+  // Test browsers say so; a blocked beacon falls back to fetch; no tracker = nothing sent.
+  sendHit({ path: '/x', title: '' }, { ...opts, nav: { ...nav, webdriver: true } });
+  assert.equal(sent[2].body.b, 1);
+  const fetched = [];
+  sendHit({ path: '/y', title: '' }, { ...opts, nav: { sendBeacon: () => false }, fetchFn: async (url, o) => { fetched.push({ url, o }); return {}; } });
+  assert.equal(fetched[0].o.keepalive, true);
+  assert.equal(sendHit({ path: '/z' }, { ...opts, tracker: '' }), false);
+});
+
+test('own tracker: footer total and Stats page numbers', async () => {
+  const live = { online: 2, today: '2026-12-21', todayTotals: { people: 3, views: 9 }, total: { people: 1234, views: 5000, since: '2026-12-21' } };
+  const fetchFn = async (url) => ({ ok: true, json: async () => (url.endsWith('/live') ? live : null) });
+  assert.equal(await visitorTotal({ tracker: 'https://t.example', code: '', fetchFn }), '1,234');
+  assert.equal(await trackerGet('/live', { tracker: '', fetchFn }), null, 'off until the tracker has an address');
+  assert.equal(await trackerGet('/live', { tracker: 'https://t.example', fetchFn: async () => { throw new Error('offline'); } }), null);
+  if (!TRACKER) assert.equal(TRACKER, '');
+
+  const d = fromTracker({
+    updated: '2026-12-22T05:00:00Z', timeZone: 'America/New_York', start: '2026-12-21', online: 2,
+    total: { people: 5, views: 12, since: '2026-12-21' },
+    days: [{ day: '2026-12-21', people: 2, views: 4 }, { day: '2026-12-22', people: 3, views: 8 }],
+    pages: [{ path: '/investing/#/', title: 'Home', people: 4, views: 7 }, { path: '/investing/#/desk', title: '', people: 1, views: 1 }],
+    referrers: [{ name: 'Reddit', people: 2 }, { name: 'Direct', people: 0 }], countries: [{ name: 'US', people: 5 }],
+    devices: [], browsers: [{ name: 'Safari', people: 3 }], systems: [],
+  });
+  assert.equal(d.source, 'tracker');
+  assert.deepEqual(d.days, [{ day: '2026-12-21', visits: 2, views: 4 }, { day: '2026-12-22', visits: 3, views: 8 }]);
+  assert.deepEqual(d.pages[1], { name: '#/desk', path: '#/desk', visits: 1, views: 1 });
+  assert.deepEqual(d.referrers, [{ name: 'Reddit', visits: 2 }], 'nobody = not listed');
+  assert.deepEqual(visitTotals(d), { today: 3, week: 5, month: 5, all: 5, best: { day: '2026-12-22', visits: 3, views: 8 } });
+});

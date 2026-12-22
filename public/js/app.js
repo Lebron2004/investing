@@ -21,7 +21,7 @@ import { renderStats } from './views/stats.js';
 import { initCrypto } from './cryptorunner.js';
 import { initBot } from './bot.js';
 import { registerServiceWorker } from './install.js';
-import { GOATCOUNTER, countPage, visitorTotal } from './analytics.js';
+import { GOATCOUNTER, TRACKER, countPage, visitorTotal } from './analytics.js';
 import { renderAcademy, renderLesson } from './views/academy.js';
 
 const app = document.getElementById('app');
@@ -233,10 +233,12 @@ async function tick() {
 setInterval(tick, 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
 staticSite.then(showStatus);
-// Visit counter (footer): anonymous, no cookies. Shown once the site has a GoatCounter code.
-if (GOATCOUNTER) {
+// Visit counter (footer): anonymous, no cookies. Shown once the site has a tracker or GoatCounter code.
+if (TRACKER || GOATCOUNTER) {
   const el = document.getElementById('visitors');
-  const note = 'Visits are counted anonymously (GoatCounter: no cookies, no personal data).';
+  const note = TRACKER
+    ? 'Visits are counted anonymously by StockWise\'s own counter: no cookies, no personal data.'
+    : 'Visits are counted anonymously (GoatCounter: no cookies, no personal data).';
   el.textContent = note;
   el.hidden = false;
   visitorTotal().then((n) => { if (n) el.textContent = `👀 ${n} visits to StockWise so far. ${note}`; });

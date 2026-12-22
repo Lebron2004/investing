@@ -836,7 +836,12 @@ body.compact-mode .container { padding: 10px 10px 20px; }
 .flag-list li { padding: 6px 0; border-bottom: 1px solid var(--border); }
 
 /* Site stats (#/stats) */
-.st-tiles { margin: 0 0 10px; }
+.st-tiles { margin: 0 0 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr)); }
+@media (max-width: 600px) { .st-online { grid-column: 1 / -1; } .st-big { font-size: 1.35rem !important; } }
+.st-online .label { display: inline-flex; align-items: center; gap: 6px; }
+.st-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--up); box-shadow: 0 0 0 0 color-mix(in srgb, var(--up) 60%, transparent); animation: st-pulse 2s infinite; }
+@keyframes st-pulse { 70% { box-shadow: 0 0 0 6px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
+@media (prefers-reduced-motion: reduce) { .st-dot { animation: none; } }
 .st-big { font-size: 1.6rem !important; line-height: 1.2; }
 .st-chart { position: relative; width: 100%; overflow: hidden; }
 .st-chart svg { display: block; }

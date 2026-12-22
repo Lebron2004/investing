@@ -82,3 +82,27 @@ export function visitTotals(d, today = d?.days?.at(-1)?.day) {
   const best = upTo.reduce((b, x) => (x.visits > (b?.visits ?? 0) ? x : b), null);
   return { today: last(1), week: last(7), month: last(30), all: d?.total ?? last(upTo.length), best };
 }
+
+// The tracker's /stats reply (StockWise's own counter) in the same shape as above, plus what only
+// the tracker knows: people on the site now, page views next to people, and browsers.
+// "visits" here = people per day (a person counts once a day).
+export function fromTracker(t) {
+  const list = (rows) => (rows || []).filter((r) => r.people > 0).map((r) => ({ name: String(r.name), visits: r.people }));
+  return {
+    source: 'tracker',
+    updated: t.updated,
+    timeZone: t.timeZone,
+    start: t.start,
+    since: t.total?.since || t.start,
+    total: t.total?.people || 0,
+    totalViews: t.total?.views || 0,
+    online: t.online || 0,
+    days: (t.days || []).map((x) => ({ day: x.day, visits: x.people || 0, views: x.views || 0 })),
+    pages: (t.pages || []).map((p) => ({ name: String(p.title || route(p.path)).slice(0, 80), path: route(p.path), visits: p.people, views: p.views })),
+    referrers: list(t.referrers),
+    devices: list(t.devices),
+    browsers: list(t.browsers),
+    systems: list(t.systems),
+    countries: list(t.countries), // two-letter codes; the page shows the names
+  };
+}
