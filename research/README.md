@@ -22,6 +22,7 @@ node research/fund-rules.mjs                        # any script below
 | `intraday-rules.mjs` | 16 rules that trade within the day (morning strength into the close, first-hour winners/losers) | hourly, 2024–2026 |
 | `weak-close.mjs` | Stress test of the weak-close rule: neighbouring settings, costs, year by year, cheap and 3x funds | daily |
 | `trend-dip.mjs` | Stress test of the trend-and-dip rule (now a paper test, see `public/js/lib/trenddip.js`) | daily |
+| `vix-band.mjs` | Round 2: VIX filters and buffer bands on trend-and-dip, each setting picked on 1994/1999–2012 only | daily, VIX |
 
 Shared pieces for the bot replay are in `lib.mjs`: the AI's picks are retrained month by month on
 the 2 years that ended 40 sessions earlier (no peeking), and each hourly bar is walked in order
@@ -50,11 +51,39 @@ Limits: the 150 stocks are today's list (survivorship flatters older stock resul
 earnings and market-mood guards have no history, so they're not in the replay; hourly bars can't show
 a 30-minute opening range.
 
+## Round 2 (Dec 26 2026): can trend-and-dip avoid its whipsaws?
+
+Trend-and-dip loses ground when the market keeps crossing its 200-day line (2026: about flat while
+holding made +10% to +11%). Six fixes, 19 settings, each **picked on the design years only**
+(QQQ 1999–2012, SPY 1994–2012) by yearly return / worst drop, then judged on 2013–2026.
+**None reliably beat the plain rule, so the paper test and the bot's practice stay as they are.**
+
+| Fix (picked setting) | QQQ judged 2013–2026 | SPY judged 2013–2026 |
+|---|---|---|
+| Plain trend and dip | +19.6%/yr, worst −29% | +13.5%/yr, worst −18% |
+| Step aside while VIX ≥ 25 | +18.8%, −29% (worse in 5 of 14 years) | +11.9%, −19% (worse in 6) |
+| Step aside when VIX jumps 20–30% over its 10-day average | +20.4%, −29% (×1.3) | +12.2%, −17% (×1.2); only ×1.3 helped, on both: too fragile |
+| Weak closes only when VIX is high | design picked VIX ≥ 15 = no change | same |
+| Buffer band around the average | +19.8%, −27% (±0.5%) | +12.9%, −21% (±3%) |
+| 2–5 closes in a row before switching | +18.9%, −25% (2 closes, worse in 7 years) | +12.0%, −20% (5 closes) |
+
+One to watch: buying weak closes **only when VIX ≥ 25–30** cut the worst drop on the judged years
+(QQQ −29% → −22%) and did best in 2026 (+5.8% vs −0.9%), but it did worse on the design years
+(QQQ +5.2%/yr vs +7.5%), so by the contest rules it isn't adopted. Re-check it once a year.
+
+## Paper test check-ins
+
+- **Dec 26 2026** (closes through Dec 24): trend-and-dip bought 2 SPYM at the Dec 23 close when the
+  S&P 500 closed back above its 200-day average: pretend $202 → $203.27 (+0.6%; holding SPYM +1.6%).
+  The Nasdaq-100 is still below its average, so the QQQM account is in cash ($1,000; holding +1.7%).
+  Dip buying since Dec 16: $102 → $103.40 (1 trade, won); $1,000 three at a time → $1,024.78
+  (4 trades, all won); the S&P 500 rose 6.3% over the same days. Meme coins since Dec 18 ($102 each):
+  follow the line $101.35, buy the dip $102.00, breakout $100.20.
+
 ## Ideas to test next
 
 - Weak-close rule across several index funds at once (SPY, QQQ, IWM, DIA), so the money is invested more often.
 - Partial leverage (for example half QQQM, half TQQQ) with the trend-and-dip rule, judged on 1999–2012 crashes.
-- Volatility filters: buy dips only when VIX is high, or step aside when VIX spikes.
 - Monthly momentum rotation between sector funds.
 - "Stocks in play" opening-range breakouts chosen by first-minutes volume (published by Zarattini, Barbon and Aziz),
   once enough 5-minute history has been collected (Yahoo keeps only 60 days).
