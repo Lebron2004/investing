@@ -112,7 +112,7 @@ function drawRules(form, r, saved = '') {
   form.innerHTML = `
     <h2>Your rules</h2>
     <fieldset><legend>Money</legend>
-      <label class="check"><input type="checkbox" name="autoSize" ${r.autoSize ? 'checked' : ''}> <span><strong>Let the bot decide:</strong> use all the cash in the account (the paper account here; your real cash in the Schwab bot), about 2% of it at risk per trade, and stop for the day after about a 4% loss. The fields below are ignored when this is on.</span></label>
+      <label class="check"><input type="checkbox" name="autoSize" ${r.autoSize ? 'checked' : ''}> <span><strong>Let the bot decide:</strong> use all the cash in the account (the paper account here; your real cash in the Schwab bot), about 2% of it at risk per trade, no limit on trades a day (up to 3 at once), and stop for the day after about a 4% loss. The fields below are ignored when this is on.</span></label>
       <div class="row">
         <label>Today's budget<div class="input-prefix"><span>$</span><input name="budget" type="number" min="10" step="any" value="${r.budget}"></div><span class="hint">Most it can put into trades in one day.</span></label>
         <label>Risk per trade<select name="riskPct">${[[0.005, '0.5% of budget'], [0.01, '1% of budget'], [0.02, '2% of budget'], [0.03, '3% of budget']].map(([v, l]) => `<option value="${v}" ${r.riskPct === v ? 'selected' : ''}>${l} (${money(r.budget * v)})</option>`).join('')}</select><span class="hint">Most it can lose on one trade.</span></label>

@@ -332,7 +332,10 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
     const target = pos.target > limit ? pos.target : r2(limit + pos.risk);
     pos.target = target;
     // Last line of defense: never spend more than the budget or the cash Schwab says is available.
-    if (pos.shares * limit > s.rules.budget + 0.01 || pos.shares * limit > st.account.cash + pos.shares * pos.entry + 0.01) {
+    // Other buy orders still waiting can fill up to their limit price, above the price the bot
+    // counted, so that extra is held back too (several trades at once must never add up to borrowing).
+    const waiting = s.positions.filter((p) => p !== pos && p.orderId && !p.filled && p.limit > p.entry).reduce((a, p) => a + p.shares * (p.limit - p.entry), 0);
+    if (pos.shares * limit > s.rules.budget + 0.01 || pos.shares * limit > st.account.cash + pos.shares * pos.entry - waiting + 0.01) {
       brokerCancelled(s, pos.symbol, null, `the order ($${(pos.shares * limit).toFixed(2)}) would go over your budget`, st.account);
       return;
     }

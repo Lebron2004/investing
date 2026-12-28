@@ -214,7 +214,8 @@ test('let the bot decide: live uses all Schwab cash; dry run practices with the 
   await at(live, '09:35');
   assert.equal(live.state.today.rules.budget, 2500);
   assert.equal(live.state.today.rules.maxDailyLoss, 100);
-  assert.equal(live.state.today.rules.maxOpen, 1, 'one trade at a time, even with more money');
+  assert.equal(live.state.today.rules.maxOpen, 3, 'up to 3 at once');
+  assert.equal(live.state.today.rules.maxTrades, 20, 'no daily trade limit in practice');
   assert.ok(live.msgs.some((m) => /all available cash/.test(m)));
 
   const dry = setup('dry-run', { autoSize: true });
@@ -746,4 +747,32 @@ test('connection trouble: quiet for a one-off timeout, said once it lasts 2 minu
   assert.match(connectionNote(net, err, t0 + 13.1 * 60e3), /out of reach for 12 minutes/);
   assert.equal(connectionNote(net, null, t0 + 14 * 60e3), 'Connection to Schwab is back.');
   assert.equal(connectionNote(net, null, t0 + 15 * 60e3), null);
+});
+
+test('no daily limit, up to 3 at once: two breakouts both trade, and together never spend more than the cash', async () => {
+  const two = { ...site, stocks: [
+    { symbol: 'ABC', sector: 'Technology', prevClose: 20, atr: 2, pBig: 0.6, dollarVol: 1e9 },
+    { symbol: 'XYZ', sector: 'Health Care', prevClose: 20, atr: 2, pBig: 0.55, dollarVol: 1e9 },
+  ] };
+  const ctx = setup('live', { autoSize: true }, { siteData: two });
+  ctx.api.cash = 1000;
+  ctx.api.q.XYZ = { c: 20, o: 19.9, h: 20.2, l: 19.8 };
+  await at(ctx, '09:35');
+  assert.deepEqual(Object.keys(ctx.state.today.watch).sort(), ['ABC', 'XYZ']);
+  assert.equal(ctx.state.today.rules.maxOpen, 3);
+  ctx.api.q.XYZ.c = 20.1;
+  await at(ctx, '10:01', { c: 20.1 });
+  ctx.api.q.XYZ.c = 20.25;
+  await at(ctx, '10:02', { c: 20.25 });
+  const buys = ctx.api.sent.filter((o) => o.orderStrategyType === 'TRIGGER');
+  assert.equal(buys.length, 2, 'both breakouts sent');
+  const atLimit = buys.reduce((t, o) => t + o.orderLegCollection[0].quantity * o.price, 0);
+  assert.ok(atLimit <= 1000, `both orders at their limit price fit in the cash ($${atLimit.toFixed(2)})`);
+  // Together they can't lose more than the day's loss limit if both hit their stops.
+  const [a, b] = ctx.state.today.positions;
+  assert.ok((a.entry - a.stop) * a.shares + (b.entry - b.stop) * b.shares <= ctx.state.today.rules.maxDailyLoss + 0.01);
+  for (const p of ctx.state.today.positions) ctx.api.fill(p.orderId, p.limit);
+  await at(ctx, '10:03', { c: 20.3 });
+  assert.ok(ctx.state.today.positions.every((p) => p.filled && p.stopOrderId && p.targetOrderId), 'each has its own stop and target at Schwab');
+  assert.ok(ctx.api.cash >= -0.01, `never borrowed (cash left $${ctx.api.cash.toFixed(2)})`);
 });

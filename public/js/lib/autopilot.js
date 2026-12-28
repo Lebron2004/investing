@@ -128,9 +128,11 @@ export function applyLearned(rules, learned) {
 
 // Today's money rules. Normally: your budget (capped by the cash you have). With autoSize ("let the
 // bot decide"), it uses all the cash in the account, and the protections scale with it: about 2% of
-// the account at risk per trade, done for the day after about a 4% loss, and one trade at a time
-// (2 a day) at every size: on 60 past days, from $200 to $50,000, one at a time beat two or three at
-// once (about +9% vs +4% from $5,000 up); the day's best setup beats adding the second-best.
+// the account at risk per trade and done for the day after about a 4% loss. No daily trade limit
+// (Dec 28 2026, the user's choice): it takes every setup it finds, up to 3 at once. On the Jan 2024 –
+// Sep 2026 replay every limit lost money, and the limit was rarely what held it back (it finds about
+// one setup a day); with no limit, 3 at once lost least overall ($200: −36% vs −40% one at a time;
+// $1,000: −43% vs −48%), though one at a time did better for $200 in the later half.
 // Day-trading limits are left to the broker (it rejects what isn't allowed).
 // Money still in shares kept from an earlier day, at what they cost. It comes back when they're sold
 // (by today's close), so in a margin account it counts toward today's budget; while they're held, the
@@ -148,8 +150,8 @@ export function sizeForAccount(rules, cash) {
     budget: r2(c),
     riskPct: 0.02,
     maxDailyLoss: Math.max(1, r2(c * 0.04)),
-    maxTrades: 2,
-    maxOpen: 1,
+    maxTrades: 20, // the most the engine allows: in practice no limit
+    maxOpen: 3,
     pdt: false, // the broker enforces whatever day-trading rules apply; a rejected order is reported
   };
 }
@@ -388,7 +390,10 @@ function skip(s, w, m, why, status = 'skipped') {
 function sizeEntry(s, w, fill, account) {
   const { rules } = s;
   const risk = Math.min(0.4 * w.atr, Math.max(0.15 * w.atr, fill - w.orLow));
-  const lossRoom = rules.maxDailyLoss + Math.min(0, s.realized);
+  // What the trades already open could still lose counts too, so several at once can't add up to
+  // more than the day's loss limit if they all hit their stops.
+  const openRisk = s.positions.reduce((a, p) => a + Math.max(0, p.entry - p.stop) * p.shares, 0);
+  const lossRoom = rules.maxDailyLoss + Math.min(0, s.realized) - openRisk;
   const riskDollars = Math.min(rules.budget * rules.riskPct * (rules.moodGuard && s.mood === 'nervous' ? 0.5 : 1), lossRoom);
   const room = Math.min(rules.cashAccount ? rules.budget - s.spent : rules.budget - openCost(s), account.cash);
   const round = rules.fractional ? (x) => Math.floor(x * 1000) / 1000 : Math.floor;
@@ -409,7 +414,9 @@ function enter(s, w, m, fill, account) {
   const { rules } = s;
   const { risk, stop, target, shares, riskDollars, room } = sizeEntry(s, w, fill, account);
   if (!(shares > 0) || (rules.fractional && shares * fill < 1)) {
-    skip(s, w, m, room < fill && !rules.fractional ? `not enough budget left for one share (${money(Math.max(0, room))} left)` : `one share would risk more than your limit (${money(riskDollars)})`);
+    skip(s, w, m, room < fill && !rules.fractional ? `not enough budget left for one share (${money(Math.max(0, room))} left)`
+      : riskDollars <= 0 && s.positions.length ? 'the trades already open could lose the rest of today\'s loss limit if they hit their stops'
+        : `one share would risk more than your limit (${money(Math.max(0, riskDollars))})`);
     return;
   }
   const cost = r2(shares * fill);

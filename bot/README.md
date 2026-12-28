@@ -103,11 +103,12 @@ They're what keeps one bad day from wiping it out:
 
 | Account cash | Risk per trade | Done for the day after | Trades per day | Positions at once |
 |---|---|---|---|---|
-| any amount | about 2% | about 4% down | 2 | 1 |
+| any amount | about 2% | about 4% down | no limit | up to 3 |
 
-One trade at a time at every account size: on 60 past days, from $200 to $50,000, it beat two or
-three at once (about +9% vs +4% over the 60 days from $5,000 up). The day's best setup is usually
-better than adding the second-best one.
+No daily trade limit since Dec 28, 2026: it takes every setup it finds. In practice that's about one
+a day, so the old limit of 2 was rarely what held it back. With no limit, holding up to 3 at once
+lost the least on the Jan 2024 – Sep 2026 replay, but every version of these day-trading rules lost
+money there (see `research/README.md`). The stop-loss on every trade and the 4% daily stop stay on.
 
 If it kept shares overnight, the money in them counts toward the day too (margin accounts): once
 they're sold, the next trade can use all of it, not just the cash that was free in the morning.

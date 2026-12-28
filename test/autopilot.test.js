@@ -206,9 +206,9 @@ test('settings saved by an older version load instead of crashing', () => {
 test('"let the bot decide" sizes from the whole account and scales the protections', () => {
   const base = normalizeRules({ autoSize: true, budget: 50 });
   const small = sizeForAccount(base, 100);
-  assert.deepEqual([small.budget, small.riskPct, small.maxDailyLoss, small.maxTrades, small.maxOpen, small.pdt], [100, 0.02, 4, 2, 1, false]);
+  assert.deepEqual([small.budget, small.riskPct, small.maxDailyLoss, small.maxTrades, small.maxOpen, small.pdt], [100, 0.02, 4, 20, 3, false]);
   const big = sizeForAccount(base, 30000);
-  assert.deepEqual([big.budget, big.maxDailyLoss, big.maxTrades, big.maxOpen, big.pdt], [30000, 1200, 2, 1, false], 'one at a time at every size (it tested best)');
+  assert.deepEqual([big.budget, big.maxDailyLoss, big.maxTrades, big.maxOpen, big.pdt], [30000, 1200, 20, 3, false], 'no daily trade limit, up to 3 at once, at every size');
   assert.equal(normalizeRules({}).pdt, false, 'the old 3-in-5-days limit is off unless you turn it on');
   assert.equal(sizeForAccount(base, 0.5).maxDailyLoss, 1, 'never below $1');
   const manual = sizeForAccount(normalizeRules({ startCash: 500, budget: 200 }), 120);
@@ -273,4 +273,17 @@ test('replay with overnight holds counts a position still held after the last da
   assert.equal(res.account.trades.length, 1);
   assert.match(res.account.trades[0].why, /end of test/);
   assert.ok(res.stats.pl > 0);
+});
+
+test('several at once: what the open trades could still lose counts against the day\'s loss limit', () => {
+  const r = rules({ startCash: 5000, budget: 5000, riskPct: 0.02, maxDailyLoss: 150, maxTrades: 20, maxOpen: 3 });
+  const account = newBotAccount(r);
+  const syms = ['AAA', 'BBB', 'CCC'];
+  const s = newDay('2026-10-20', syms.map((x) => rec(x, { atr: 10 })), r, account);
+  for (const sym of syms) for (let m = 570; m < 600; m += 5) step(s, sym, bar(m, 20, 20.2, 19.8, 20), account);
+  syms.forEach((sym, k) => step(s, sym, bar(600 + 5 * k, 20.1, 20.3, 20.05, 20.25), account));
+  const atRisk = s.positions.reduce((t, p) => t + (p.entry - p.stop) * p.shares, 0);
+  assert.equal(s.positions.length, 2, 'the third would push the worst case past the limit');
+  assert.ok(atRisk <= 150.01, `at risk $${atRisk.toFixed(2)}`);
+  assert.match(s.watch.CCC.note, /trades already open could lose the rest of today's loss limit/);
 });

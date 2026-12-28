@@ -71,6 +71,22 @@ One to watch: buying weak closes **only when VIX ≥ 25–30** cut the worst dro
 (QQQ −29% → −22%) and did best in 2026 (+5.8% vs −0.9%), but it did worse on the design years
 (QQQ +5.2%/yr vs +7.5%), so by the contest rules it isn't adopted. Re-check it once a year.
 
+## Trade limits (Dec 28 2026)
+
+The user asked for no daily trade limit. Same replay as `bot-retest.mjs` (Jan 2024 – Sep 2026, the AI's
+picks retrained monthly, $200 unless noted):
+
+| Setting | Result |
+|---|---|
+| 2 a day, 1 at a time (the old setting) | −36.3% |
+| 4 a day or no limit, 1 at a time | −40.5% (only 14 more trades: it finds about one setup a day, so the limit rarely binds) |
+| No limit, 2 at a time | −38.3% |
+| No limit, 3 at a time | −36.2% ($1,000: −43.4% vs −48.4% one at a time); one at a time was better for $200 in the later half |
+| **Now live: no limit, up to 3 at a time, open trades' risk counted against the 4% daily stop** | **−34.9%, worst −43%** ($1,000: −43.5%). S&P 500: +55.5% |
+
+The bot gets +3% or more on about 1% of days (5 of 400 at the old setting). Every version loses
+money, so this changes how it trades, not whether these day-trading rules work.
+
 ## Paper test check-ins
 
 - **Dec 26 2026** (closes through Dec 24): trend-and-dip bought 2 SPYM at the Dec 24 close, when the
