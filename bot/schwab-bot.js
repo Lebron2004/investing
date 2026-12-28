@@ -240,8 +240,8 @@ async function status() {
   if (st.park) console.log(`Parked overnight (${st.park.day}): ${st.park.legs.filter((l) => !l.done).map((l) => `${l.shares} ${l.symbol}`).join(', ') || 'being sold'}`);
   if (st.parkStats) console.log(`Overnight parking so far: ${st.parkStats.nights} night(s), ${st.parkStats.pl >= 0 ? '+' : '−'}$${Math.abs(st.parkStats.pl).toFixed(2)}`);
   if (st.parkOff) console.log(`Overnight parking is off: ${st.parkOff.why}`);
-  console.log(practiceText(st.practice));
-  for (const d of st.practice?.days?.slice(-5) || []) console.log(`  ${d.day}: SPY $${d.spy} vs 200-day average $${d.avg} → ${d.hold ? 'hold' : 'cash'} · pretend account $${d.value.toFixed(2)}`);
+  console.log(practiceText(st));
+  for (const [label, sym, p] of [['S&P 500', 'SPY', st.practice], ['Nasdaq-100', 'QQQ', st.practiceNq]]) for (const d of p?.days?.slice(-5) || []) console.log(`  ${label} ${d.day}: ${sym} $${d.price ?? d.spy} vs 200-day average $${d.avg} → ${d.hold ? 'hold' : 'cash'} · pretend account $${d.value.toFixed(2)}`);
   if (!s) return console.log('No trading day recorded yet.');
   console.log(`${s.day} (${c.mode}): ${s.trades} trade(s), realized ${s.realized >= 0 ? '+' : '−'}$${Math.abs(s.realized).toFixed(2)}${s.halted ? ` · ${s.halted}` : ''}`);
   for (const p of s.positions) console.log(`  holding ${p.shares} ${p.symbol} @ $${p.entry} · stop $${p.stop} · target $${p.target}`);
@@ -315,7 +315,7 @@ async function run(args = []) {
         const r = await fetch(`${c.siteUrl}/data/trenddip.json?t=${Date.now()}`, { cache: 'no-store' });
         await logger(trendText(r.ok ? await r.json() : null));
       } catch { /* offline: skip it today */ }
-      await logger(practiceText(runner.state.practice)); // the bot's own trend-and-dip practice (paper only)
+      await logger(practiceText(runner.state)); // the bot's own trend-and-dip practice (paper only)
       const left = api.daysLeft();
       if (left > 0 && left < 1.5) { await logger(todayOnly ? `Heads-up: the weekly Schwab login runs out in ${(left * 24).toFixed(0)} hours. Nothing to do today: the next Start AutoPilot asks you to log in first (about a minute).` : `⚠ Schwab login expires in ${(left * 24).toFixed(0)} hours. Run: node bot/schwab-bot.js login`); if (!todayOnly) notify(`Log in to Schwab again soon (expires in ${(left * 24).toFixed(0)}h): node bot/schwab-bot.js login`); }
     }

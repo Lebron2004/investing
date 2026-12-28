@@ -310,13 +310,15 @@ it's above its 200-day average; below it, it holds only for a day right after a 
 $202 in SPYM (S&P 500) and pretend $1,000 in QQQM (Nasdaq-100), whole shares at the close, each
 compared with simply holding the same fund. Paper only, like the dip-buy test.
 
-**Practice in the bot (since Dec 23, 2026).** The bot also practises the rule itself, with your
-account's money: 5 minutes before the close (3:55pm, or 12:55pm on a half day) it checks the S&P 500
-against its 200-day average and whether the day is closing weak, then prints what it *would* do,
-like `[practice] Trend-and-dip would BUY 2 SPYM at about $86.10 …`, and keeps a pretend account.
+**Practice in the bot.** The bot also practises the rule itself, two ways: an **S&P 500 version**
+with your account's money (since Dec 23, 2026, buying SPYM) and a **Nasdaq-100 version** with a
+pretend $1,000 (since Dec 29, 2026, buying QQQM; one share is about $280, more than the account had).
+5 minutes before the close (3:55pm, or 12:55pm on a half day) it checks each index against its
+200-day average and whether the day is closing weak, then prints what it *would* do, like
+`[practice] S&P 500 trend-and-dip would BUY 2 SPYM at about $86.10 …`, and keeps pretend accounts.
 It never sends an order; your real money keeps day trading. `node bot/schwab-bot.js status` shows
-the pretend account and its last 5 days, and each "Day done" line includes it. After about two
-weeks we compare it with the website's paper test before deciding whether it trades real money.
+both pretend accounts and their last 5 days, and each "Day done" line includes them. On Jan 7 we
+compare them with the website's paper test before deciding whether either trades real money.
 
 ## Half days
 
