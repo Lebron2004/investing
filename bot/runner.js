@@ -726,6 +726,24 @@ function parkText(park, day) {
   return legs.length ? ` Parked overnight: ${legs.map((l) => l.symbol).join(', ')} (sold after tomorrow's open).` : '';
 }
 
+// Connection trouble. A one-off timeout fixes itself on the next round (15 seconds later), so it only
+// shows as a count in the half-hourly "still running" line. It's said out loud only when Schwab stays
+// out of reach for 2 minutes (then every 10 minutes), and once more when the connection is back.
+// net is the caller's { since, warned } record; err is null after a round that worked.
+export function connectionNote(net, err, nowMs) {
+  if (!err) {
+    const back = net.warned;
+    net.since = null; net.warned = 0;
+    return back ? 'Connection to Schwab is back.' : null;
+  }
+  net.since ??= nowMs;
+  const out = nowMs - net.since;
+  if (out < 2 * 60e3 || nowMs - (net.warned || 0) < 10 * 60e3) return null;
+  net.warned = nowMs;
+  const why = /\((.+?)\)/.exec(err.message)?.[1] || 'no answer';
+  return `⚠ Schwab has been out of reach for ${Math.round(out / 60e3)} minutes (${why}). Anything the bot holds still has its stop-loss and target at Schwab. Check your internet connection: the bot keeps trying every 15 seconds.`;
+}
+
 function heldText(holding) {
   if (!holding?.length) return '';
   return ` Holding overnight: ${holding.map((h) => `${h.shares} ${h.symbol} (stop $${h.stop}, target $${h.target})`).join(', ')}. Start the bot tomorrow morning: it sells by 3:55pm at the latest.`;

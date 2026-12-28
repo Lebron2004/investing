@@ -16,8 +16,8 @@
 import { readFile, writeFile, appendFile, mkdir, rm, access } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
-import { Schwab, LoginNeeded } from './schwab.js';
-import { createRunner, dipText, trendText, practiceText } from './runner.js';
+import { Schwab, LoginNeeded, NetworkError } from './schwab.js';
+import { createRunner, dipText, trendText, practiceText, connectionNote } from './runner.js';
 import { normalizeRules, DEFAULT_RULES, fmtMin } from '../public/js/lib/autopilot.js';
 import { nyClock } from '../public/js/lib/daytrade.js';
 
@@ -301,6 +301,7 @@ async function run(args = []) {
 
   let lastDay = null, loginWarned = null, ntfySince = Math.floor(Date.now() / 1000);
   let hiccups = 0, lastBeat = 0; // 0: show what it's doing right after starting
+  const net = {}; // how long Schwab has been out of reach (see connectionNote)
   for (;;) {
     const clock = nyClock();
     if (clock.day !== lastDay) {
@@ -334,6 +335,8 @@ async function run(args = []) {
     }
     try {
       await runner.tick();
+      const back = connectionNote(net, null, Date.now());
+      if (back) await logger(back);
     } catch (err) {
       if (err instanceof LoginNeeded) {
         if (loginWarned !== clock.day) { loginWarned = clock.day; await logger(`⚠ ${err.message}`); notify(`⚠ ${err.message}`); }
@@ -342,7 +345,11 @@ async function run(args = []) {
         continue;
       }
       hiccups++;
-      if (hiccups === 1 || hiccups % 20 === 0) await logger(`⚠ ${err.message}${hiccups > 1 ? ` (${hiccups} so far; it keeps retrying every 15 seconds)` : ''}`);
+      // A dropped or slow connection: quiet unless it lasts (the count shows in the half-hourly line).
+      if (err instanceof NetworkError && !/may or may not have been placed/.test(err.message)) {
+        const note = connectionNote(net, err, Date.now());
+        if (note) { await logger(note); notify(note); }
+      } else if (hiccups === 1 || hiccups % 20 === 0) await logger(`⚠ ${err.message}${hiccups > 1 ? ` (${hiccups} so far; it keeps retrying every 15 seconds)` : ''}`);
     }
     // Every 30 minutes while the market is open: a short "still running" update.
     if (clock.open && Date.now() - lastBeat >= 30 * 60e3) {

@@ -73,9 +73,16 @@ One to watch: buying weak closes **only when VIX ≥ 25–30** cut the worst dro
 
 ## Paper test check-ins
 
-- **Dec 26 2026** (closes through Dec 24): trend-and-dip bought 2 SPYM at the Dec 23 close when the
-  S&P 500 closed back above its 200-day average: pretend $202 → $203.27 (+0.6%; holding SPYM +1.6%).
-  The Nasdaq-100 is still below its average, so the QQQM account is in cash ($1,000; holding +1.7%).
+- **Dec 26 2026** (closes through Dec 24): trend-and-dip bought 2 SPYM at the Dec 24 close, when the
+  S&P 500 closed back above its 200-day average: pretend $202 → $201.97 (just the trading cost so far;
+  holding SPYM +1.6%). The Nasdaq-100 is still below its average, so the QQQM account is in cash
+  ($1,000; holding +1.7%). The bot's own practice also bought on Dec 24, so the two agree.
+  Note: the website and the bot average plain closing prices; the research above used
+  dividend-adjusted prices, whose average sits about 0.5% lower (on Dec 23 the S&P was above the
+  adjusted average but below the plain one, so the research data would have bought a day earlier).
+  Over 2013–2026 the two disagree on 1.6% of days for SPY and 0.7% for QQQ, and the results are
+  about the same (SPY +13.5%/yr adjusted vs +12.6% plain, but +10.8% vs +11.1% in 1994–2012; QQQ
+  +19.6% vs +19.7%), so the plain version stays.
   Dip buying since Dec 16: $102 → $103.40 (1 trade, won); $1,000 three at a time → $1,024.78
   (4 trades, all won); the S&P 500 rose 6.3% over the same days. Meme coins since Dec 18 ($102 each):
   follow the line $101.35, buy the dip $102.00, breakout $100.20.

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRunner, forecastsCurrent, practiceText } from '../bot/runner.js';
-import { bracketOrder, exitOco, flattenOrder, fillPrice, Schwab } from '../bot/schwab.js';
+import { createRunner, forecastsCurrent, practiceText, connectionNote } from '../bot/runner.js';
+import { bracketOrder, exitOco, flattenOrder, fillPrice, Schwab, NetworkError } from '../bot/schwab.js';
 
 // A pretend Schwab that behaves like the real order API: nested orders get ids, children wait
 // for the parent, cancelling one leg of an OCO cancels the other.
@@ -731,4 +731,19 @@ test('trend-and-dip practice: works out the rule at 3:55pm, keeps a pretend acco
   await at(ctx, '16:01', null, '2026-10-29');
   assert.ok(ctx.logs.some((l) => /^Day done.*Trend-and-dip practice \(since 2026-10-27\): pretend \$\d+\.\d\d .*in cash, 1 trade/.test(l)));
   assert.match(practiceText(null), /at 3:55pm/);
+});
+
+test('connection trouble: quiet for a one-off timeout, said once it lasts 2 minutes, then every 10', () => {
+  const net = {}, err = new NetworkError('Couldn\'t reach Schwab (timed out) while getting prices. Will try again.');
+  const t0 = Date.parse('2026-12-28T17:56:53Z');
+  assert.equal(connectionNote(net, err, t0), null);
+  assert.equal(connectionNote(net, null, t0 + 15e3), null, 'back on the next round: nothing to say');
+  assert.equal(connectionNote(net, err, t0 + 60e3), null);
+  assert.equal(connectionNote(net, err, t0 + 150e3), null, 'a new outage starts its own clock');
+  assert.match(connectionNote(net, err, t0 + 181e3), /out of reach for 2 minutes \(timed out\).*stop-loss and target at Schwab/);
+  assert.equal(connectionNote(net, err, t0 + 5 * 60e3), null);
+  assert.equal(connectionNote(net, err, t0 + 12 * 60e3), null, 'not again within 10 minutes');
+  assert.match(connectionNote(net, err, t0 + 13.1 * 60e3), /out of reach for 12 minutes/);
+  assert.equal(connectionNote(net, null, t0 + 14 * 60e3), 'Connection to Schwab is back.');
+  assert.equal(connectionNote(net, null, t0 + 15 * 60e3), null);
 });
