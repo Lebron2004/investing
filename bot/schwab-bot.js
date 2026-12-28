@@ -69,7 +69,7 @@ async function rules() {
 }
 
 const sizingText = (r) => (r.autoSize
-  ? 'The bot decides: it uses all the cash available in the account, with about 2% at risk per trade, a stop-loss on every buy, and a stop for the day after about a 4% loss.'
+  ? 'The bot decides: it uses all the cash available in the account, with about 2% at risk per trade, a stop-loss on every buy, no limit on trades a day (up to 3 at once), and a stop for the day after about a 4% loss.'
   : `Your rules: budget $${r.budget}, ${(r.riskPct * 100).toFixed(1)}% risk per trade, $${r.maxDailyLoss} daily loss limit, ${r.maxTrades} trades a day.`);
 
 async function accountHash(api, c) {
