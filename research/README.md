@@ -22,6 +22,7 @@ node research/fund-rules.mjs                        # any script below
 | `intraday-rules.mjs` | 16 rules that trade within the day (morning strength into the close, first-hour winners/losers) | hourly, 2024–2026 |
 | `weak-close.mjs` | Stress test of the weak-close rule: neighbouring settings, costs, year by year, cheap and 3x funds | daily |
 | `trend-dip.mjs` | Stress test of the trend-and-dip rule (now a paper test, see `public/js/lib/trenddip.js`) | daily |
+| `small-wins.mjs` | The live bot with smaller profit targets (0.5×–2× the risk), Dec 29 | hourly, 2024–2026 |
 | `vix-band.mjs` | Round 2: VIX filters and buffer bands on trend-and-dip, each setting picked on 1994/1999–2012 only | daily, VIX |
 
 Shared pieces for the bot replay are in `lib.mjs`: the AI's picks are retrained month by month on
@@ -86,6 +87,24 @@ picks retrained monthly, $200 unless noted):
 
 The bot gets +3% or more on about 1% of days (5 of 400 at the old setting). Every version loses
 money, so this changes how it trades, not whether these day-trading rules work.
+
+## Small wins (Dec 29 2026)
+
+The user asked about taking small wins instead of big ones. Same replay, the bot's current settings
+(no daily limit, up to 3 at once), $200, profit target as a multiple of the risk (`small-wins.mjs`):
+
+| Target | Result | Won | Avg win / avg loss | First half / second half |
+|---|---|---|---|---|
+| 0.5× | −15.7%, worst −32% | 50% | $1.05 / −$1.15 | −4.3% / −14.6% |
+| 0.75× | −36.3%, worst −50% | 44% | $1.42 / −$1.31 | +8.5% / −36.3% |
+| 1× | −32.7%, worst −42% | 37% | $1.70 / −$1.17 | −1.7% / −31.6% |
+| 1.5× | −34.1%, worst −37% | 30% | $2.21 / −$1.12 | −5.6% / −33.1% |
+| 2× with break-even at 1× (live) | −34.9%, worst −43% | 22% | $2.94 / −$0.98 | −2.7% / −33.8% |
+
+Smaller targets win more often but each win is smaller than each loss, and the 0.1% cost of a round
+trip takes about a fifth of a $1 win. 0.5× lost the least, but its neighbours (0.75×, 1×) did no
+better than 2×, and picking on the first half would have chosen 0.75× (the worst in the second
+half), so the gain may be luck. Every target lost money; the S&P 500 made +55.5%.
 
 ## Paper test check-ins
 
