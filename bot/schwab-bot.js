@@ -10,14 +10,17 @@
 //                                     "Start AutoPilot" double-click file does)
 //   node bot/schwab-bot.js golive     switch from dry run to real orders
 //   node bot/schwab-bot.js dryrun     switch back to dry run
+//   node bot/schwab-bot.js trenddip   strategy: trend-and-dip, SPYM at 3:55pm (the default since Dec 30, 2026)
+//   node bot/schwab-bot.js daytrade   strategy: day trading the AI's picks (the old one)
 //   node bot/schwab-bot.js status     what the bot did today
-//   node bot/schwab-bot.js stop       sell everything the bot holds and stop for today
+//   node bot/schwab-bot.js stop       stop for today (day trading: sells what it bought; trend-and-dip: keeps its SPYM)
 
 import { readFile, writeFile, appendFile, mkdir, rm, access } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
 import { Schwab, LoginNeeded, NetworkError } from './schwab.js';
 import { createRunner, dipText, trendText, practiceText, connectionNote } from './runner.js';
+import { createTrendRunner, trendStatus } from './trend-runner.js';
 import { normalizeRules, DEFAULT_RULES, fmtMin } from '../public/js/lib/autopilot.js';
 import { nyClock } from '../public/js/lib/daytrade.js';
 
@@ -39,8 +42,11 @@ async function ask(q) {
 async function config() {
   const c = await readJson(F.config);
   if (!c) { console.log('No bot/config.json yet. Run: node bot/schwab-bot.js setup'); process.exit(1); }
-  return { mode: 'dry-run', callbackUrl: 'https://127.0.0.1', siteUrl: 'https://lebron2004.github.io/investing', ...c };
+  return { mode: 'dry-run', callbackUrl: 'https://127.0.0.1', siteUrl: 'https://lebron2004.github.io/investing', ...c, strategy: c.strategy === 'daytrade' ? 'daytrade' : 'trenddip' };
 }
+// Trend-and-dip trades real money from Dec 30, 2026 (the user's choice): every day-trading version lost
+// money when tested on years it was never tuned on. `daytrade` switches back.
+const TREND_TEXT = 'Strategy: trend-and-dip. Once a day at 3:55pm (12:55pm on a half day) it checks the S&P 500 against its 200-day average and buys or sells whole shares of SPYM, an S&P 500 fund, with the cash the account owns (never borrowed money). Shares are held overnight and for weeks. Day trading is off (node bot/schwab-bot.js daytrade turns it back on).';
 const client = (c) => new Schwab({ appKey: c.appKey, appSecret: c.appSecret, callbackUrl: c.callbackUrl, tokenFile: F.tokens });
 
 // One line on what the bot is doing (for the 30-minute updates).
@@ -176,7 +182,8 @@ async function check(args) {
   const hours = await api.marketHours(nyClock().day);
   console.log(`Market open today: ${hours.open}${hours.open && hours.closeMin && hours.closeMin < 960 ? ` (half day: closes at ${Math.floor(hours.closeMin / 60) - 12}:${String(hours.closeMin % 60).padStart(2, '0')}pm)` : ''}`);
   const r = await rules();
-  console.log(`Sizing: ${sizingText(r)}`);
+  if (c.strategy === 'trenddip') console.log(TREND_TEXT);
+  console.log(`${c.strategy === 'trenddip' ? 'Day-trading sizing (not used now)' : 'Sizing'}: ${sizingText(r)}`);
   console.log(`Markets: ${r.allow.length ? `only ${r.allow.join(', ')}` : r.sectors ? r.sectors.join(', ') : 'all sectors'} · loss guards: news ${r.newsGuard ? 'on' : 'off'}, earnings ${r.earningsGuard ? 'on' : 'off'}, market mood ${r.moodGuard ? 'on' : 'off'}`);
   console.log(`Mode: ${c.mode === 'live' ? 'LIVE (real orders)' : 'dry run (no real orders)'}`);
   if (args.includes('--fractional')) await fractionalCheck(api, hash);
@@ -218,13 +225,20 @@ async function fractionalCheck(api, hash) {
   console.log('Nothing was bought. Send a screenshot of these lines.');
 }
 
+async function setStrategy(strategy) {
+  const c = await config();
+  await writeFile(F.config, JSON.stringify({ ...c, strategy }, null, 2), { mode: 0o600 });
+  console.log(strategy === 'trenddip' ? `${TREND_TEXT}\nRestart the bot for it to take effect.`
+    : 'Strategy is now: day trading the AI\'s picks (stop-loss on every trade, everything sold by the close unless a winner is kept overnight). It doesn\'t touch SPYM the trend-and-dip strategy bought: sell that in the Schwab app if you want. Restart the bot for it to take effect.');
+}
+
 async function setMode(mode) {
   const c = await config();
   if (mode === 'live') {
     console.log(`
 Switching to LIVE trading: the bot will place REAL orders in your Schwab account.
   • It only trades by your rules in bot/rules.json (check them with: node bot/schwab-bot.js check)
-  • Every buy has a stop-loss at Schwab. Day trading is risky: you can lose money.
+  • ${c.strategy === 'trenddip' ? 'Trend-and-dip: whole shares of SPYM bought or sold at 3:55pm, held for days or weeks. Stocks can fall: you can lose money.' : 'Every buy has a stop-loss at Schwab. Day trading is risky: you can lose money.'}
   • Stop it any time: Ctrl+C, the STOP file, or your ntfy "-stop" topic (see README).
 `);
     if ((await ask('Type LIVE to confirm: ')) !== 'LIVE') return console.log('Not changed.');
@@ -236,6 +250,14 @@ Switching to LIVE trading: the bot will place REAL orders in your Schwab account
 async function status() {
   const c = await config();
   const st = await readJson(F.state(c.mode), {});
+  if (c.strategy === 'trenddip') {
+    console.log(`${c.mode === 'live' ? '' : '[dry run] '}${trendStatus(st)}`);
+    for (const d of st.trend?.days?.slice(-5) || []) console.log(`  ${d.day}: SPY $${d.price} vs 200-day average $${d.avg} → ${d.hold ? 'hold' : 'cash'} (SPYM $${d.fund}${d.value ? `, account $${d.value.toFixed(2)}` : ''})`);
+    for (const x of st.trend?.trades?.slice(-5) || []) console.log(`  sold ${x.shares} SPYM on ${x.sellDay} (bought ${x.buyDay} at $${x.entry}, sold at $${x.exit}): ${x.pl >= 0 ? '+' : '−'}$${Math.abs(x.pl).toFixed(2)}`);
+    console.log(practiceText(st, ['Nasdaq-100']));
+    for (const d of st.practiceNq?.days?.slice(-5) || []) console.log(`  Nasdaq-100 ${d.day}: QQQ $${d.price} vs 200-day average $${d.avg} → ${d.hold ? 'hold' : 'cash'} · pretend account $${d.value.toFixed(2)}`);
+    return;
+  }
   const s = st.today;
   if (st.park) console.log(`Parked overnight (${st.park.day}): ${st.park.legs.filter((l) => !l.done).map((l) => `${l.shares} ${l.symbol}`).join(', ') || 'being sold'}`);
   if (st.parkStats) console.log(`Overnight parking so far: ${st.parkStats.nights} night(s), ${st.parkStats.pl >= 0 ? '+' : '−'}$${Math.abs(st.parkStats.pl).toFixed(2)}`);
@@ -249,8 +271,11 @@ async function status() {
 }
 
 async function stopNow() {
+  const c = await config();
   await writeFile(F.stop, `stop requested ${new Date().toISOString()}\n`);
-  console.log('Created bot/STOP. The running bot will sell what it holds and stop for today within 15 seconds.\nDelete bot/STOP (or just restart tomorrow, it is cleared each morning) to let it trade again.');
+  console.log(c.strategy === 'trenddip'
+    ? 'Created bot/STOP. The running bot makes no more trades today (within 15 seconds). It keeps the SPYM it holds: to sell it, sell SPYM in the Schwab app.\nDelete bot/STOP (or just restart tomorrow, it is cleared each morning) to let it trade again.'
+    : 'Created bot/STOP. The running bot will sell what it holds and stop for today within 15 seconds.\nDelete bot/STOP (or just restart tomorrow, it is cleared each morning) to let it trade again.');
 }
 
 async function run(args = []) {
@@ -265,31 +290,34 @@ async function run(args = []) {
   const state = await readJson(stateFile, {});
   const save = (s) => writeFile(stateFile, JSON.stringify(s)).catch(() => {});
   const botRules = await rules();
-  const runner = createRunner({
-    api, accountHash: hash, rules: botRules, mode: c.mode, state, save,
-    getSiteData: async () => {
-      const r = await fetch(`${c.siteUrl}/data/daytrade.json?t=${Date.now()}`, { cache: 'no-store' });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return r.json();
-    },
-    getLearned: async () => {
-      const r = await fetch(`${c.siteUrl}/data/learned.json?t=${Date.now()}`, { cache: 'no-store' });
-      return r.ok ? r.json() : null;
-    },
-    notify, log: logger,
-  });
-  await logger(`AutoPilot started in ${live ? 'LIVE mode (real orders)' : 'DRY-RUN mode (no real orders)'} on account ${mask(number)}. Press Ctrl+C to stop (it sells what it holds first).`);
-  await logger(sizingText(botRules));
+  const trend = c.strategy === 'trenddip';
+  const getSiteData = async () => {
+    const r = await fetch(`${c.siteUrl}/data/daytrade.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.json();
+  };
+  const runner = trend
+    ? createTrendRunner({ api, accountHash: hash, mode: c.mode, state, save, getSiteData, notify, log: logger })
+    : createRunner({
+      api, accountHash: hash, rules: botRules, mode: c.mode, state, save, getSiteData,
+      getLearned: async () => {
+        const r = await fetch(`${c.siteUrl}/data/learned.json?t=${Date.now()}`, { cache: 'no-store' });
+        return r.ok ? r.json() : null;
+      },
+      notify, log: logger,
+    });
+  await logger(`AutoPilot started in ${live ? 'LIVE mode (real orders)' : 'DRY-RUN mode (no real orders)'} on account ${mask(number)}. Press Ctrl+C to stop (${trend ? 'it keeps the SPYM it holds' : 'it sells what it holds first'}).`);
+  await logger(trend ? TREND_TEXT : sizingText(botRules));
   const startClock = nyClock();
-  if (todayOnly && !startClock.weekend && startClock.minutes < 570) await logger(`Waiting for the market to open at 9:30am New York time (${570 - startClock.minutes} minutes). Leave this window open.`);
-  if (!todayOnly) await logger(`All-week mode: it trades 9:30am–4pm New York time every market day and waits overnight and on weekends. Leave this window open, the Mac plugged in and the lid open. Schwab login: ${api.daysLeft() > 0 ? `${api.daysLeft().toFixed(1)} days left` : 'expired'}.`);
+  if (todayOnly && !startClock.weekend && startClock.minutes < 570) await logger(trend ? 'Nothing to do until the 3:55pm check (12:55pm on a half day). Leave this window open and the Mac awake until then.' : `Waiting for the market to open at 9:30am New York time (${570 - startClock.minutes} minutes). Leave this window open.`);
+  if (!todayOnly) await logger(`All-week mode: ${trend ? 'it checks at 3:55pm New York time every market day' : 'it trades 9:30am–4pm New York time every market day'} and waits overnight and on weekends. Leave this window open, the Mac plugged in and the lid open. Schwab login: ${api.daysLeft() > 0 ? `${api.daysLeft().toFixed(1)} days left` : 'expired'}.`);
   notify(`AutoPilot started (${live ? 'LIVE' : 'dry run'}).`);
 
   let stopping = false;
   const shutdown = async () => {
     if (stopping) process.exit(1);
     stopping = true;
-    await logger('Stopping: closing anything the bot holds…');
+    await logger(trend ? 'Stopping…' : 'Stopping: closing anything the bot holds…');
     await runner.stopAll('You stopped the bot.').catch((e) => logger(`⚠ ${e.message}`));
     await notify('AutoPilot stopped.');
     process.exit(0);
@@ -315,7 +343,8 @@ async function run(args = []) {
         const r = await fetch(`${c.siteUrl}/data/trenddip.json?t=${Date.now()}`, { cache: 'no-store' });
         await logger(trendText(r.ok ? await r.json() : null));
       } catch { /* offline: skip it today */ }
-      await logger(practiceText(runner.state)); // the bot's own trend-and-dip practice (paper only)
+      if (trend) { await logger(`${live ? '' : '[dry run] '}${trendStatus(runner.state)}`); await logger(practiceText(runner.state, ['Nasdaq-100'])); }
+      else await logger(practiceText(runner.state)); // the bot's own trend-and-dip practice (paper only)
       const left = api.daysLeft();
       if (left > 0 && left < 1.5) { await logger(todayOnly ? `Heads-up: the weekly Schwab login runs out in ${(left * 24).toFixed(0)} hours. Nothing to do today: the next Start AutoPilot asks you to log in first (about a minute).` : `⚠ Schwab login expires in ${(left * 24).toFixed(0)} hours. Run: node bot/schwab-bot.js login`); if (!todayOnly) notify(`Log in to Schwab again soon (expires in ${(left * 24).toFixed(0)}h): node bot/schwab-bot.js login`); }
     }
@@ -328,10 +357,11 @@ async function run(args = []) {
         ntfySince = Math.floor(Date.now() / 1000);
       } catch { /* offline */ }
     }
-    if (stopReason && runner.state.today && !runner.state.today.stopped && !runner.state.today.done) {
+    const td = trend ? (runner.state.trendDay?.day === clock.day ? runner.state.trendDay : null) : runner.state.today;
+    if (stopReason && td && !td.stopped && !td.done) {
       await logger(stopReason);
       await runner.stopAll(stopReason);
-      notify(`${stopReason} Anything the bot held was sold. It starts fresh tomorrow.`);
+      notify(`${stopReason} ${trend ? 'No more trades today; the SPYM it holds stays.' : 'Anything the bot held was sold.'} It starts fresh tomorrow.`);
     }
     try {
       await runner.tick();
@@ -355,11 +385,15 @@ async function run(args = []) {
     if (clock.open && Date.now() - lastBeat >= 30 * 60e3) {
       lastBeat = Date.now();
       const s = runner.state.today;
-      if (s && !s.done) await logger(statusLine(s, hiccups));
+      if (trend) { if (runner.state.trendDay?.day === clock.day && !runner.state.trendDay.done) await logger(runner.statusLine(hiccups)); }
+      else if (s && !s.done) await logger(statusLine(s, hiccups));
       hiccups = 0;
     }
     // "Today only": stop once today's session is over (or there isn't one).
-    if (todayOnly) {
+    if (todayOnly && trend) {
+      const done = runner.finished();
+      if (done) { await logger(done); process.exit(0); }
+    } else if (todayOnly) {
       const now = nyClock();
       const done = now.weekend ? 'The market is closed today (weekend).'
         : runner.state.closedDay === now.day ? 'The market is closed today (holiday).'
@@ -378,9 +412,9 @@ async function run(args = []) {
 }
 
 const [cmd = 'help', ...args] = process.argv.slice(2);
-const commands = { setup, login: () => login(args), check: () => check(args), run: () => run(args), golive: () => setMode('live'), dryrun: () => setMode('dry-run'), status, stop: stopNow };
+const commands = { setup, login: () => login(args), check: () => check(args), run: () => run(args), golive: () => setMode('live'), dryrun: () => setMode('dry-run'), trenddip: () => setStrategy('trenddip'), daytrade: () => setStrategy('daytrade'), status, stop: stopNow };
 if (!commands[cmd]) {
-  console.log((await readFile(fileURLToPath(import.meta.url), 'utf8')).split('\n').slice(1, 15).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
+  console.log((await readFile(fileURLToPath(import.meta.url), 'utf8')).split('\n').slice(1, 17).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
 } else {
   try { await commands[cmd](); } catch (err) { console.error(`\n✗ ${err.message}`); process.exit(1); }
 }

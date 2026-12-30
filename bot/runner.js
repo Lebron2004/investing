@@ -31,16 +31,16 @@ export const PARK_FUND = 'SPYM';
 const PARK_WAIT_MIN = 10; // in the morning, wait up to 10 minutes for the sale before trading starts
 // Half days (the market closes at 1pm). Schwab's market hours say so each morning; this list is only
 // the fallback if that call fails.
-const EARLY_CLOSE = { '2026-11-27': 780, '2026-12-24': 780, '2027-11-26': 780 };
+export const EARLY_CLOSE = { '2026-11-27': 780, '2026-12-24': 780, '2027-11-26': 780 };
 // Trend-and-dip practice, two versions: the fund that gives the signal and the cheap one it would buy.
 // The S&P 500 one uses this account's money; the Nasdaq-100 one a pretend $1,000, since one QQQM
 // share (about $280) costs more than the account had when it started (Dec 2026).
-const PRACTICE = [
+export const PRACTICE = [
   { name: 'S&P 500', signal: 'SPY', fund: 'SPYM', key: 'practice', dayKey: 'practiceDay', past: (s) => s.trend, cash: (s) => s.rules.budget },
   { name: 'Nasdaq-100', signal: 'QQQ', fund: 'QQQM', key: 'practiceNq', dayKey: 'practiceNqDay', past: (s) => s.trendNq, cash: () => 1000 },
 ];
 const clean = (n) => Math.round(n * 1e6) / 1e6;
-const heldIn = (a, symbol) => (a?.positions || []).find((p) => p.instrument?.symbol === symbol)?.longQuantity ?? 0;
+export const heldIn = (a, symbol) => (a?.positions || []).find((p) => p.instrument?.symbol === symbol)?.longQuantity ?? 0;
 
 const deskRecords = (data) => [...(data.stocks || []), ...(data.etfs || [])]
   .map((r) => ({ symbol: r.symbol, sector: r.sector, prevClose: r.prevClose, atr: r.atr, pBig: r.pBig, dollarVol: r.dollarVol, flags: r.flags, news: r.news, earningsIn: r.earningsIn }));
@@ -76,6 +76,7 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
   }
   const st = state;
   const say = (text, { push = false } = {}) => { log(text); if (push) notify(text); };
+  const practiceTrend = practiceRunner({ api, st, say, now });
 
   async function tick() {
     const clock = nyClock(new Date(now()));
@@ -189,60 +190,6 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
   // Today's closing time in New York minutes (960 = 4pm, 780 on a half day).
   function closeOf(day) {
     return st.hours?.day === day ? st.hours.closeMin : EARLY_CLOSE[day] ?? 960;
-  }
-
-  // Trend-and-dip practice (paper only). 5 minutes before the close it works out what the rule would
-  // do (the index against its 200-day average, and whether today is closing weak) and keeps a pretend
-  // account, so the real version can be checked before it ever trades real money. The website's paper
-  // test does the same from the actual closing prices. t is one of PRACTICE.
-  async function practiceTrend(t, clock, s, lastTry) {
-    const fresh = (q) => q && q.c > 0 && now() - q.t * 1000 < 10 * 60e3;
-    let q = {};
-    try { q = await api.quotes([t.signal, t.fund]); } catch (err) {
-      if (err instanceof LoginNeeded) throw err;
-    }
-    const idx = q[t.signal], fund = q[t.fund], past = t.past(s);
-    if (!fresh(idx) || !fresh(fund) || !(past?.sum199 > 0 || past?.avg200 > 0)) {
-      if (!lastTry) return; // try again on the next round, until a minute before the close
-      st[t.dayKey] = clock.day;
-      say(`[practice] ${t.name} trend-and-dip: no ${!fresh(idx) || !fresh(fund) ? 'up-to-date prices' : '200-day average from the website'} today, so the practice skips today.`);
-      return;
-    }
-    // Today's high and low in regular hours (Schwab's quote can include early trading).
-    let high = idx.h, low = idx.l;
-    try {
-      const bars = (await api.fiveMinuteBars(t.signal, { start: now() - 864e5, end: now() })).filter((b) => { const x = nyDayMinute(b.t); return x.day === clock.day && x.m >= OPEN_MIN; });
-      if (bars.length) { high = Math.max(...bars.map((b) => b.high)); low = Math.min(...bars.map((b) => b.low)); }
-    } catch (err) { if (err instanceof LoginNeeded) throw err; }
-    const sig = trendDipNow({ price: idx.c, high, low }, past);
-    st[t.dayKey] = clock.day;
-    const startCash = r2(t.cash(s));
-    const p = (st[t.key] ??= { start: clock.day, startCash, cash: startCash, shares: 0, entry: 0, buyDay: null, trades: [], days: [] });
-    const px = fund.c, cost = TREND_DIP.cost;
-    let action, did = false;
-    if (sig.hold && !p.shares) {
-      const n = Math.floor(p.cash / (px * (1 + cost)));
-      if (n > 0) {
-        Object.assign(p, { shares: n, entry: r2(px * (1 + cost)), buyDay: clock.day });
-        p.cash = r2(p.cash - n * p.entry);
-        action = `would BUY ${n} ${t.fund} at about $${px.toFixed(2)} ($${(n * px).toFixed(2)})`;
-        did = true;
-      } else action = `would buy ${t.fund}, but $${p.cash.toFixed(2)} doesn't cover one share ($${px.toFixed(2)})`;
-    } else if (!sig.hold && p.shares) {
-      const exit = r2(px * (1 - cost)), pl = r2((exit - p.entry) * p.shares);
-      p.trades.push({ buyDay: p.buyDay, sellDay: clock.day, shares: p.shares, entry: p.entry, exit, pl });
-      p.trades = p.trades.slice(-50);
-      action = `would SELL ${p.shares} ${t.fund} at about $${px.toFixed(2)} (${pl >= 0 ? '+' : '−'}$${Math.abs(pl).toFixed(2)})`;
-      Object.assign(p, { cash: r2(p.cash + p.shares * exit), shares: 0, entry: 0, buyDay: null });
-      did = true;
-    } else action = p.shares ? `would keep holding ${p.shares} ${t.fund}` : 'would stay in cash';
-    const value = r2(p.cash + p.shares * px);
-    p.days = [...p.days.filter((d) => d.day !== clock.day), { day: clock.day, hold: sig.hold, price: idx.c, avg: r2(sig.average), place: Math.round(sig.place * 100) / 100, fund: px, value }].slice(-60);
-    const vs = `${t.signal} $${idx.c.toFixed(2)}, 200-day average $${sig.average.toFixed(2)}`;
-    const why = sig.above ? `the ${t.name} is above its 200-day average (${vs})`
-      : sig.hold ? `the ${t.name} is below its 200-day average (${vs}), but closing weak (${Math.round(sig.place * 100)}% up its range today), which tends to bounce`
-        : `the ${t.name} is below its 200-day average (${vs})`;
-    say(`[practice] ${t.name} trend-and-dip ${action}: ${why}. Pretend account $${value.toFixed(2)} (started with $${p.startCash.toFixed(2)} on ${p.start}). Paper only: no order sent.`, { push: did });
   }
 
   async function startDay(clock) {
@@ -704,6 +651,62 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
   return { tick, stopAll, state: st, live, closeOf };
 }
 
+// Trend-and-dip practice (paper only). 5 minutes before the close it works out what the rule would
+// do (the index against its 200-day average, and whether today is closing weak) and keeps a pretend
+// account, so the real version can be checked before it ever trades real money. The website's paper
+// test does the same from the actual closing prices. t is one of PRACTICE.
+export function practiceRunner({ api, st, say, now }) {
+  return async function practiceTrend(t, clock, s, lastTry) {
+    const fresh = (q) => q && q.c > 0 && now() - q.t * 1000 < 10 * 60e3;
+    let q = {};
+    try { q = await api.quotes([t.signal, t.fund]); } catch (err) {
+      if (err instanceof LoginNeeded) throw err;
+    }
+    const idx = q[t.signal], fund = q[t.fund], past = t.past(s);
+    if (!fresh(idx) || !fresh(fund) || !(past?.sum199 > 0 || past?.avg200 > 0)) {
+      if (!lastTry) return; // try again on the next round, until a minute before the close
+      st[t.dayKey] = clock.day;
+      say(`[practice] ${t.name} trend-and-dip: no ${!fresh(idx) || !fresh(fund) ? 'up-to-date prices' : '200-day average from the website'} today, so the practice skips today.`);
+      return;
+    }
+    // Today's high and low in regular hours (Schwab's quote can include early trading).
+    let high = idx.h, low = idx.l;
+    try {
+      const bars = (await api.fiveMinuteBars(t.signal, { start: now() - 864e5, end: now() })).filter((b) => { const x = nyDayMinute(b.t); return x.day === clock.day && x.m >= OPEN_MIN; });
+      if (bars.length) { high = Math.max(...bars.map((b) => b.high)); low = Math.min(...bars.map((b) => b.low)); }
+    } catch (err) { if (err instanceof LoginNeeded) throw err; }
+    const sig = trendDipNow({ price: idx.c, high, low }, past);
+    st[t.dayKey] = clock.day;
+    const startCash = r2(t.cash(s));
+    const p = (st[t.key] ??= { start: clock.day, startCash, cash: startCash, shares: 0, entry: 0, buyDay: null, trades: [], days: [] });
+    const px = fund.c, cost = TREND_DIP.cost;
+    let action, did = false;
+    if (sig.hold && !p.shares) {
+      const n = Math.floor(p.cash / (px * (1 + cost)));
+      if (n > 0) {
+        Object.assign(p, { shares: n, entry: r2(px * (1 + cost)), buyDay: clock.day });
+        p.cash = r2(p.cash - n * p.entry);
+        action = `would BUY ${n} ${t.fund} at about $${px.toFixed(2)} ($${(n * px).toFixed(2)})`;
+        did = true;
+      } else action = `would buy ${t.fund}, but $${p.cash.toFixed(2)} doesn't cover one share ($${px.toFixed(2)})`;
+    } else if (!sig.hold && p.shares) {
+      const exit = r2(px * (1 - cost)), pl = r2((exit - p.entry) * p.shares);
+      p.trades.push({ buyDay: p.buyDay, sellDay: clock.day, shares: p.shares, entry: p.entry, exit, pl });
+      p.trades = p.trades.slice(-50);
+      action = `would SELL ${p.shares} ${t.fund} at about $${px.toFixed(2)} (${pl >= 0 ? '+' : '−'}$${Math.abs(pl).toFixed(2)})`;
+      Object.assign(p, { cash: r2(p.cash + p.shares * exit), shares: 0, entry: 0, buyDay: null });
+      did = true;
+    } else action = p.shares ? `would keep holding ${p.shares} ${t.fund}` : 'would stay in cash';
+    const value = r2(p.cash + p.shares * px);
+    p.days = [...p.days.filter((d) => d.day !== clock.day), { day: clock.day, hold: sig.hold, price: idx.c, avg: r2(sig.average), place: Math.round(sig.place * 100) / 100, fund: px, value }].slice(-60);
+    const vs = `${t.signal} $${idx.c.toFixed(2)}, 200-day average $${sig.average.toFixed(2)}`;
+    const why = sig.above ? `the ${t.name} is above its 200-day average (${vs})`
+      : sig.hold ? `the ${t.name} is below its 200-day average (${vs}), but closing weak (${Math.round(sig.place * 100)}% up its range today), which tends to bounce`
+        : `the ${t.name} is below its 200-day average (${vs})`;
+    say(`[practice] ${t.name} trend-and-dip ${action}: ${why}. Pretend account $${value.toFixed(2)} (started with $${p.startCash.toFixed(2)} on ${p.start}). Paper only: no order sent.`, { push: did });
+  }
+}
+
 // One line about the dip-buy paper test (the website's data/dipbuy.json), shown when the bot starts.
 export function dipText(d) {
   if (!d?.funds || !d.lastDay || d.lastDay < d.start) return 'Dip-buy paper test: the first results come after the next close (the website works them out each evening).';
@@ -711,7 +714,7 @@ export function dipText(d) {
   const pc = (x) => `${x >= 0 ? '+' : '−'}${Math.abs(x * 100).toFixed(1)}%`;
   const one = (label, r) => `${label} $${r.value.toFixed(2)} (${pc(r.ret)}, ${r.trades.length} trade${r.trades.length === 1 ? '' : 's'}${r.trades.length ? `, ${r.won} won` : ''}${r.positions.length ? `, holding ${r.positions.map((p) => p.symbol).join(', ')}` : ''})`;
   const big = d.big ? `; pretend $${d.big.startCash.toLocaleString('en-US')} in funds + stocks: ${one('', d.big).trim()}` : '';
-  return `Dip-buy paper test (pretend $${d.startCash} since ${day(d.start)}, through ${day(d.lastDay)}'s close): ${one('funds only', d.funds)}; ${one('funds + stocks', d.all)}${big}${d.spy ? `; S&P 500 ${pc(d.spy.ret)}` : ''}. Paper only: your real money keeps day trading.`;
+  return `Dip-buy paper test (pretend $${d.startCash} since ${day(d.start)}, through ${day(d.lastDay)}'s close): ${one('funds only', d.funds)}; ${one('funds + stocks', d.all)}${big}${d.spy ? `; S&P 500 ${pc(d.spy.ret)}` : ''}. Paper only.`;
 }
 
 // One line about the trend-and-dip paper test (the website's data/trenddip.json), shown when the bot starts.
@@ -720,12 +723,25 @@ export function trendText(d) {
   const day = (x) => new Date(`${x}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
   const pc = (x) => `${x >= 0 ? '+' : '−'}${Math.abs(x * 100).toFixed(1)}%`;
   const one = (r) => `${r.fund} $${r.value.toFixed(2)} (${pc(r.ret)}${r.hold ? ` vs ${pc(r.hold.ret)} just holding` : ''}, ${r.position ? `holding ${r.position.shares} share${r.position.shares === 1 ? '' : 's'}` : 'in cash'}${r.trades.length ? `, ${r.trades.length} trade${r.trades.length === 1 ? '' : 's'}, ${r.won} won` : ''})`;
-  return `Trend-and-dip paper test (since ${day(d.start)}, through ${day(d.lastDay)}'s close): pretend $${d.sp.startCash} in ${one(d.sp)}; pretend $${d.nq.startCash.toLocaleString('en-US')} in ${one(d.nq)}. Paper only: your real money keeps day trading.`;
+  return `Trend-and-dip paper test (since ${day(d.start)}, through ${day(d.lastDay)}'s close): pretend $${d.sp.startCash} in ${one(d.sp)}; pretend $${d.nq.startCash.toLocaleString('en-US')} in ${one(d.nq)}. Paper only.`;
 }
 
 // One line about the trend-and-dip practice (the bot's own pretend accounts, worked out at 3:55pm).
 // st is the bot's saved state (st.practice: S&P 500 version, st.practiceNq: Nasdaq-100 version).
-export function practiceText(st) {
+// names: which versions to show (the trend-and-dip strategy trades the S&P 500 one for real, so it
+// shows only the Nasdaq-100 practice).
+export function practiceText(st, names = null) {
+  if (names) {
+    const list = PRACTICE.filter((t) => names.includes(t.name));
+    const one = (t) => {
+      const p = st?.[t.key];
+      if (!p) return `${t.name}: starts at today's 3:55pm check (a pretend $${t.cash().toLocaleString('en-US')} in ${t.fund})`;
+      const value = p.days.at(-1)?.value ?? p.startCash;
+      const ret = value / p.startCash - 1, won = p.trades.filter((x) => x.pl > 0).length;
+      return `${t.name} (since ${p.start}) pretend $${value.toFixed(2)} (${ret >= 0 ? '+' : '−'}${Math.abs(ret * 100).toFixed(1)}% on $${p.startCash.toFixed(2)}), ${p.shares ? `holding ${p.shares} ${t.fund}` : 'in cash'}${p.trades.length ? `, ${p.trades.length} trade${p.trades.length === 1 ? '' : 's'}, ${won} won` : ''}`;
+    };
+    return `Trend-and-dip practice: ${list.map(one).join('; ')}. Paper only: no orders.`;
+  }
   if (!st?.practice && !st?.practiceNq) return 'Trend-and-dip practice: at 3:55pm (12:55pm on half days) the bot works out what the rule would do, an S&P 500 version with your money and a Nasdaq-100 version with a pretend $1,000, and keeps pretend accounts. Paper only: no orders.';
   const one = (t) => {
     const p = st[t.key];

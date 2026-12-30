@@ -106,6 +106,16 @@ trip takes about a fifth of a $1 win. 0.5× lost the least, but its neighbours (
 better than 2×, and picking on the first half would have chosen 0.75× (the worst in the second
 half), so the gain may be luck. Every target lost money; the S&P 500 made +55.5%.
 
+## Real money switched (Dec 30 2026)
+
+From Dec 30, 2026 the Schwab bot trades trend-and-dip with real money (the S&P 500 version, whole
+SPYM shares at 3:55pm; `bot/trend-runner.js`), the user's choice after the small-wins test. Day
+trading stays available (`node bot/schwab-bot.js daytrade`). The bot's S&P 500 practice matched the
+closing prices on all 4 of its days (Dec 23–29). Deciding at 3:55pm instead of at the close gave a
+different answer on 2 of 60 days for SPY and 1 of 60 for QQQ (Oct–Dec 2026 five-minute data), in both
+directions; on Dec 29 the Nasdaq-100 practice bought on a 3:55pm weak close (14% up its range) that
+finished at 24%. The Nasdaq-100 version keeps practising with a pretend $1,000.
+
 ## Paper test check-ins
 
 - **Dec 26 2026** (closes through Dec 24): trend-and-dip bought 2 SPYM at the Dec 24 close, when the

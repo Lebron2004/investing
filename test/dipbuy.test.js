@@ -66,7 +66,7 @@ test('the bot\'s paper-test line', () => {
   assert.match(dipText(null), /first results come after the next close/);
   const acct = (value, trades, positions, startCash = 102) => ({ startCash, value, ret: value / startCash - 1, trades, won: trades.filter((t) => t.pl > 0).length, positions });
   const d = { start: '2026-12-16', lastDay: '2026-12-18', startCash: 102, spy: { ret: 0.004 }, funds: acct(103.5, [{ pl: 1.5 }], [{ symbol: 'XLP' }]), all: acct(101, [], []) };
-  assert.equal(dipText(d), 'Dip-buy paper test (pretend $102 since Dec 16, through Dec 18\'s close): funds only $103.50 (+1.5%, 1 trade, 1 won, holding XLP); funds + stocks $101.00 (−1.0%, 0 trades); S&P 500 +0.4%. Paper only: your real money keeps day trading.');
+  assert.equal(dipText(d), 'Dip-buy paper test (pretend $102 since Dec 16, through Dec 18\'s close): funds only $103.50 (+1.5%, 1 trade, 1 won, holding XLP); funds + stocks $101.00 (−1.0%, 0 trades); S&P 500 +0.4%. Paper only.');
   d.big = acct(1012, [{ pl: 5 }, { pl: -2 }], [{ symbol: 'XLP' }, { symbol: 'AMD' }], 1000);
-  assert.equal(dipText(d), 'Dip-buy paper test (pretend $102 since Dec 16, through Dec 18\'s close): funds only $103.50 (+1.5%, 1 trade, 1 won, holding XLP); funds + stocks $101.00 (−1.0%, 0 trades); pretend $1,000 in funds + stocks: $1012.00 (+1.2%, 2 trades, 1 won, holding XLP, AMD); S&P 500 +0.4%. Paper only: your real money keeps day trading.');
+  assert.equal(dipText(d), 'Dip-buy paper test (pretend $102 since Dec 16, through Dec 18\'s close): funds only $103.50 (+1.5%, 1 trade, 1 won, holding XLP); funds + stocks $101.00 (−1.0%, 0 trades); pretend $1,000 in funds + stocks: $1012.00 (+1.2%, 2 trades, 1 won, holding XLP, AMD); S&P 500 +0.4%. Paper only.');
 });
