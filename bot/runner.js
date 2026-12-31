@@ -22,11 +22,12 @@ import { bracketOrder, exitOco, marketSell, marketBuy, flattenOrder, fillPrice, 
 const r2 = (n) => Math.round(n * 100) / 100;
 const ENTRY_TIMEOUT_MS = 90e3; // cancel a buy that hasn't filled in 90 seconds (the price ran away)
 
-// Overnight parking (rules.parkOvernight; margin accounts only). Over the past year the S&P 500 rose
-// more between the close and the next open than during the day. So after 3:55pm, cash the bot isn't
-// using buys whole shares of an S&P 500 fund (SPYM, about $81 a share: a whole share fits a small
-// account, and one fund is steadier overnight than a few single companies). They're sold right after
-// the next open, before the day's trading starts. It never uses borrowed money.
+// Overnight parking (rules.parkOvernight; margin accounts only). After 3:55pm, the trend-and-dip rule
+// decides whether the cash the bot isn't using goes into whole shares of an S&P 500 fund (SPYM, about
+// $86 a share: a whole share fits a small account). They're sold right after the next open, before
+// the day's trading starts, so day trading always has the cash. It never uses borrowed money.
+// Since Dec 31, 2026 (the user's choice): day trading during the day, trend-and-dip with real money at
+// the end of it. Over the past year the S&P 500 rose more overnight than during the day.
 export const PARK_FUND = 'SPYM';
 const PARK_WAIT_MIN = 10; // in the morning, wait up to 10 minutes for the sale before trading starts
 // Half days (the market closes at 1pm). Schwab's market hours say so each morning; this list is only
@@ -39,6 +40,9 @@ export const PRACTICE = [
   { name: 'S&P 500', signal: 'SPY', fund: 'SPYM', key: 'practice', dayKey: 'practiceDay', past: (s) => s.trend, cash: (s) => s.rules.budget },
   { name: 'Nasdaq-100', signal: 'QQQ', fund: 'QQQM', key: 'practiceNq', dayKey: 'practiceNqDay', past: (s) => s.trendNq, cash: () => 1000 },
 ];
+// The S&P 500 version trades for real now (it decides the overnight parking); the Nasdaq-100 one
+// keeps practising.
+const NQ_PRACTICE = PRACTICE.filter((t) => t.name === 'Nasdaq-100');
 const clean = (n) => Math.round(n * 1e6) / 1e6;
 export const heldIn = (a, symbol) => (a?.positions || []).find((p) => p.instrument?.symbol === symbol)?.longQuantity ?? 0;
 
@@ -77,6 +81,12 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
   const st = state;
   const say = (text, { push = false } = {}) => { log(text); if (push) notify(text); };
   const practiceTrend = practiceRunner({ api, st, say, now });
+  // SPYM bought by the hold-only trend-and-dip strategy (bot/trend-runner.js) is treated like a night's
+  // parking: sold after the next open so day trading has the cash, then the 3:55pm check decides again.
+  if (st.trend?.shares > 0 && !st.park) {
+    st.park = { day: st.trend.days?.at(-1)?.day ?? st.trend.buyDay ?? 'earlier', legs: [{ symbol: PARK_FUND, price: st.trend.cost, shares: st.trend.shares, before: 0, filled: true }] };
+    Object.assign(st.trend, { shares: 0, cost: 0, buyDay: null });
+  }
 
   async function tick() {
     const clock = nyClock(new Date(now()));
@@ -91,7 +101,7 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
     if (!clock.open || clock.minutes >= closeMin) {
       if (st.today && !st.today.done && clock.minutes >= closeMin) {
         const sum = endDay(st.today, st.account, { m: closeMin });
-        if (sum) say(`Day done: ${sum.trades} trade${sum.trades === 1 ? '' : 's'}, ${sum.pl >= 0 ? '+' : '−'}$${Math.abs(sum.pl).toFixed(2)}.${heldText(sum.holding)}${parkText(st.park, sum.day)}${st.practice || st.practiceNq ? ` ${practiceText(st)}` : ''}`, { push: true });
+        if (sum) say(`Day done: ${sum.trades} trade${sum.trades === 1 ? '' : 's'}, ${sum.pl >= 0 ? '+' : '−'}$${Math.abs(sum.pl).toFixed(2)}.${heldText(sum.holding)}${parkText(st.park, sum.day)} ${practiceText(st, ['Nasdaq-100'])}`, { push: true });
       }
       return save(st);
     }
@@ -159,11 +169,14 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
       }
     }
     if (st.park) await tendPark(clock);
-    // Trend-and-dip practice, 5 minutes before the close (paper only: it never sends an order).
-    if (m >= closeMin - 5) for (const t of PRACTICE) if (st[t.dayKey] !== clock.day) await practiceTrend(t, clock, s, m >= closeMin - 1);
-    // After the close-out, park the spare cash overnight (once a day, only with nothing else to do).
+    // Nasdaq-100 trend-and-dip practice, 5 minutes before the close (paper only: it never sends an
+    // order). The S&P 500 version is real now: it decides tonight's parking below.
+    if (m >= closeMin - 5) for (const t of NQ_PRACTICE) if (st[t.dayKey] !== clock.day) await practiceTrend(t, clock, s, m >= closeMin - 1);
+    // After the close-out, trend-and-dip decides whether the spare cash goes into SPYM overnight (once a
+    // day, only with nothing else to do). No market-mood check here: the rule buys weak closes on
+    // purpose, and VIX filters didn't improve it (research/README.md, round 2).
     if (m > s.rules.flatMin && m <= closeMin - 2 && !s.parkTried && !st.park && st.parkOff?.symbol !== PARK_FUND && s.rules.parkOvernight && !s.rules.cashAccount
-      && !s.stopped && !(s.rules.moodGuard && s.mood === 'fearful') && s.positions.every((p) => p.overnight)) {
+      && !s.stopped && s.positions.every((p) => p.overnight)) {
       s.parkTried = true;
       try { await parkCash(s); } catch (err) {
         if (err instanceof LoginNeeded) throw err;
@@ -475,16 +488,29 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
   async function parkCash(s) {
     if (s.positions.some((p) => p.symbol === PARK_FUND)) return; // already held overnight as a trade
     const qs = await api.quotes([PARK_FUND, 'SPY']);
-    // Only while the S&P 500 is in an uptrend (above its 200-day average). Tested on 5 years of prices:
-    // parking every night made +12% with a worst drop of −24%; uptrend nights only, +20% and −14%.
-    // Dec 2026: also tested parking a third for each of the 50/150/200-day averages the S&P is above
-    // (the "Grok" rule from an AI trading contest). On 2000–2026 prices it did worse than this rule in
-    // every period (2000–2011, 2012–2020, 2021–2026), so this rule stays.
-    const avg = s.spyAvg200, spy = qs.SPY?.c;
-    if (avg > 0 && spy > 0 && spy < avg) {
-      say(`Not parking cash tonight: the S&P 500 ($${spy.toFixed(2)}) is below its 200-day average ($${avg.toFixed(2)}), a downtrend. Parking starts again once it's back above.`);
+    // The trend-and-dip rule decides (public/js/lib/trenddip.js, the one rule that held up on years it
+    // was never tuned on): park while the S&P 500 is above its 200-day average (today's price included),
+    // or below it on a weak close (bottom 20% of today's range), which tends to bounce overnight.
+    // Earlier tests: parking every night made +12% over 5 years with a worst drop of −24%; uptrend
+    // nights only, +20% and −14%. The "Grok" 50/150/200-day mix did worse in every period since 2000.
+    const spy = qs.SPY?.c;
+    let sig = null;
+    if (spy > 0 && (s.trend?.sum199 > 0 || s.trend?.avg200 > 0 || s.spyAvg200 > 0)) {
+      // Today's high and low in regular hours (Schwab's quote can include early trading).
+      let high = qs.SPY.h, low = qs.SPY.l;
+      try {
+        const bars = (await api.fiveMinuteBars('SPY', { start: now() - 864e5, end: now() })).filter((b) => { const x = nyDayMinute(b.t); return x.day === s.day && x.m >= OPEN_MIN; });
+        if (bars.length) { high = Math.max(...bars.map((b) => b.high)); low = Math.min(...bars.map((b) => b.low)); }
+      } catch (err) { if (err instanceof LoginNeeded) throw err; }
+      sig = trendDipNow({ price: spy, high, low }, s.trend?.sum199 > 0 || s.trend?.avg200 > 0 ? s.trend : { avg200: s.spyAvg200 });
+    }
+    const vs = sig ? `SPY $${spy.toFixed(2)}, 200-day average $${sig.average.toFixed(2)}` : '';
+    if (sig && !sig.hold) {
+      say(`Trend-and-dip says cash tonight: the S&P 500 is below its 200-day average (${vs}) and not closing weak (${Math.round(sig.place * 100)}% up its range). Not parking.`);
       return;
     }
+    const why = !sig ? 'no 200-day average to check today' : sig.above ? `the S&P 500 is above its 200-day average (${vs})`
+      : `the S&P 500 is below its 200-day average (${vs}) but closing weak (${Math.round(sig.place * 100)}% up its range), which tends to bounce`;
     let spare, a = null;
     if (live) {
       a = await api.account(accountHash);
@@ -506,7 +532,7 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
     const what = `${shares} share${shares === 1 ? '' : 's'} of ${PARK_FUND}, an S&P 500 fund (about $${(shares * q.c).toFixed(2)})`;
     if (!live) {
       leg.filled = true;
-      say(`[dry run] Would park spare cash overnight: ${what}. Sold after tomorrow's open.`);
+      say(`[dry run] Would park spare cash overnight: ${what}. Trend-and-dip says hold: ${why}. Sold after tomorrow's open.`);
       return;
     }
     try {
@@ -521,7 +547,7 @@ export function createRunner({ api, accountHash, rules: rulesIn, mode = 'dry-run
       say(`⚠ Parking ${PARK_FUND}: ${err.message}`, { push: true });
       return;
     }
-    say(`Parking spare cash overnight: ${what}. It's sold right after tomorrow's open, before trading starts.`, { push: true });
+    say(`Trend-and-dip says hold tonight: ${why}. Parking spare cash overnight: ${what}. It's sold right after tomorrow's open, before trading starts.`, { push: true });
   }
 
   // Confirms the parking buys, sells last night's shares, and reports when it's all done.

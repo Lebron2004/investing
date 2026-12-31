@@ -12,34 +12,37 @@ On the morning it's due, Start AutoPilot shows the login link before it starts. 
 
 ---
 
-## The strategy now: trend-and-dip (real money since Dec 30, 2026)
+## The strategy now: day trading, then trend-and-dip at the close (since Dec 31, 2026)
 
-The bot no longer day trades. Every day-trading version we tested (about 90 rules, more trades a
-day, several at once, small wins) lost money on years it was never tuned on, while **trend-and-dip**
-held up (see `research/README.md`). So since Dec 30, 2026 it trades that rule with your real money:
+Your choice on Dec 31, 2026: day trade during the day, then let **trend-and-dip** decide with real
+money what the cash does overnight.
 
-- **Once a day, 5 minutes before the close** (3:55pm, or 12:55pm on a half day), it checks the S&P 500
-  (SPY) against its 200-day average, and whether today is closing weak (in the bottom 20% of its range).
-- **Above the average, or below it but closing weak** → it holds **SPYM**, a cheap S&P 500 fund: it buys
-  as many whole shares as the cash the account owns covers (a deposit buys more on the next check).
-- **Below the average and not closing weak** → it sells the SPYM it bought and waits in cash.
-- On most days there's nothing to do. Shares are held overnight and for days or weeks.
+- **During the day:** day trading the AI's picks, exactly as before (stop-loss on every trade, no limit
+  on trades a day, up to 3 at once, done for the day after about a 4% loss, everything sold by 3:55pm
+  unless a winner is kept overnight).
+- **At about 3:56pm** (12:56pm on a half day), the trend-and-dip rule checks the S&P 500 (SPY) against
+  its 200-day average, and whether today is closing weak (in the bottom 20% of its range):
+  - **above the average, or below it but closing weak** → the spare cash buys whole shares of **SPYM**,
+    a cheap S&P 500 fund, for the night;
+  - **below the average and not closing weak** → it stays in cash tonight.
+- **Right after the next open** the SPYM is sold, so day trading has all the cash again. The rule
+  decides again at the next close.
 - **Never borrowed money:** it only spends the cash the account owns (even in a margin account), and
-  it only ever sells SPYM it bought itself, never shares you bought.
-- **Your routine stays the same:** double-click Start AutoPilot in the morning (or any time before
-  3:55pm), and leave the Mac awake until the check is done. It stops on its own after the close.
-- **Stopping it never sells the shares** (Ctrl+C, the STOP file, closing the window): holding is the
-  strategy. To get out, sell SPYM in the Schwab app; the bot notices the next day.
-- The **Nasdaq-100 version** (QQQM) keeps practising with a pretend $1,000, paper only.
+  only ever sells shares it bought.
 
-What you'll see: a "Good morning" line (holding or in cash, and where the S&P 500 closed against its
-average), a "Still running" line every 30 minutes, the 3:55pm decision, "Bought …" or "Sold …" once
-Schwab fills it, and "Day done". `node bot/schwab-bot.js status` shows the position, the last 5
-checks and the last 5 sales.
+Why it's built this way: with about $200 the two can't share the money at the same time (whole shares
+only), so the fund is held overnight, which is when the S&P 500 has made most of its gains. Be aware
+that in every test, day trading lost money on years it was never tuned on (see `research/README.md`);
+the overnight trend-and-dip part is the part that held up.
 
-**To switch back to day trading:** `node bot/schwab-bot.js daytrade` (and `node bot/schwab-bot.js
-trenddip` to return). Day trading doesn't touch SPYM the trend strategy bought. The sections below
-about rules, stop-losses and "let the bot decide" describe day trading.
+What you'll see: the usual day-trading lines, then at about 3:56pm either `Trend-and-dip says hold
+tonight: … Parking spare cash overnight: 2 shares of SPYM` or `Trend-and-dip says cash tonight: …`,
+and the next morning `Sold last night's parked shares (SPYM): …`. The Nasdaq-100 version (QQQM) keeps
+practising with a pretend $1,000, paper only.
+
+**Trend-and-dip only (no day trading):** `node bot/schwab-bot.js trenddip` holds SPYM for days or
+weeks instead, buying or selling only at 3:55pm (what the bot did on Dec 30 and 31, 2026); stopping it
+never sells the shares. `node bot/schwab-bot.js daytrade` switches back to the setup above.
 
 ## Quick start on a Mac (about 15 minutes, once)
 
@@ -311,8 +314,8 @@ Go back with `node bot/schwab-bot.js dryrun`.
 
 ## Keeping it running "without touching anything"
 
-- **Your computer must be on and awake until about 4:05pm New York time** on weekdays (trend-and-dip
-  only acts at 3:55pm; day trading needs it from about 9:15am).
+- **Your computer must be on and awake from about 9:15am to 4:05pm New York time** on weekdays (with
+  `trenddip`, only the 3:55pm check needs it).
   - **Windows:** Settings → System → Power → *Sleep: Never* (when plugged in).
   - **Mac:** System Settings → Battery/Energy → prevent sleep when the display is off.
 - **To start it automatically each morning on Windows:**
@@ -339,8 +342,8 @@ up when about 90 trading rules were tested on years they were never designed on 
 it's above its 200-day average; below it, it holds only for a day right after a weak close. Pretend
 $202 in SPYM (S&P 500) and pretend $1,000 in QQQM (Nasdaq-100), whole shares at the close, each
 compared with simply holding the same fund. Paper only, like the dip-buy test. Since Dec 30, 2026 the
-real bot trades the S&P 500 version, so this is a check on it (the paper test uses the closing price,
-the bot decides at 3:55pm; over 60 days the two disagreed on about 1 day in 20).
+real bot uses the S&P 500 version for its overnight SPYM, so this is a check on it (the paper test uses
+the closing price, the bot decides at about 3:56pm; over 60 days the two disagreed on about 1 day in 20).
 
 **Practice in the bot.** Before it traded real money, the bot practised the rule itself: an
 **S&P 500 version** with your account's money (Dec 23–29, 2026; it matched the closing prices on all
@@ -353,15 +356,15 @@ last 5 days, and each "Day done" line includes it.
 ## Half days
 
 On days the market closes early (1pm, like Dec 24 and the day after Thanksgiving), the bot reads the
-closing time from Schwab each morning. Trend-and-dip checks at 12:55pm instead of 3:55pm. Day trading:
-no new buys after noon, day trades sold by 12:55pm. The day ends at 1pm. If Schwab doesn't answer,
+closing time from Schwab each morning: no new buys after noon, day trades sold by 12:55pm, and the
+trend-and-dip check right after (12:55pm with `trenddip`). The day ends at 1pm. If Schwab doesn't answer,
 it uses its own list of half days.
 
 ## Stopping it (kill switches)
 
-**Trend-and-dip:** any of these stops trading for the day and cancels an order still waiting, but
-**keeps the SPYM it holds** (to sell it, sell SPYM in the Schwab app). **Day trading:** any of these
-cancels the bot's open orders, sells what *the bot* bought, and stops trading for the day:
+Any of these cancels the bot's open orders, sells what *the bot* bought (overnight SPYM too, if the
+market is open), and stops trading for the day. With `trenddip` (hold only) they stop trading for the
+day but **keep the SPYM it holds**:
 
 - Press **Ctrl+C** in the bot window.
 - Run `node bot/schwab-bot.js stop` (it creates a `bot/STOP` file; the bot starts fresh the next day).

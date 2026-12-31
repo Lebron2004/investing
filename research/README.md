@@ -116,6 +116,17 @@ different answer on 2 of 60 days for SPY and 1 of 60 for QQQ (Oct–Dec 2026 fiv
 directions; on Dec 29 the Nasdaq-100 practice bought on a 3:55pm weak close (14% up its range) that
 finished at 24%. The Nasdaq-100 version keeps practising with a pretend $1,000.
 
+## Day trading plus trend-and-dip at the close (Dec 31 2026)
+
+After one day of trend-and-dip only (Dec 30: cash, correctly), the user asked to keep day trading and
+use trend-and-dip at the end of the day with real orders. With about $200 and whole shares the two
+can't share the money, so trend-and-dip now decides the overnight parking (`parkCash` in
+`bot/runner.js`): at about 3:56pm, spare cash buys whole SPYM shares if SPY is above its 200-day
+average or closing weak, and they're sold after the next open for day trading. The market-mood check
+no longer blocks parking (the rule buys weak closes on purpose; VIX filters didn't help it, round 2).
+Day trading's replays still lose (−34.9% on $200, Jan 2024 – Sep 2026). `trenddip` (hold only)
+remains available.
+
 ## Paper test check-ins
 
 - **Dec 26 2026** (closes through Dec 24): trend-and-dip bought 2 SPYM at the Dec 24 close, when the

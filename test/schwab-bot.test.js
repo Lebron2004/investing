@@ -517,23 +517,54 @@ function margin(ctx) {
 const parkBuys = (api) => [...api.orders.values()].filter((o) => o.orderType === 'MARKET' && o.orderLegCollection[0].instruction === 'BUY');
 const marketSells = (api) => [...api.orders.values()].filter((o) => o.orderType === 'MARKET' && o.orderLegCollection[0].instruction === 'SELL');
 
-test('parking waits while the S&P 500 is below its 200-day average (a downtrend)', async () => {
-  site.market = { spy: { symbol: 'SPY', prevClose: 500, avg200: 520 } };
+test('trend-and-dip decides the parking: above the average or a weak close parks, otherwise cash', async () => {
+  site.market = { spy: { symbol: 'SPY', prevClose: 500, avg200: 520, sum199: 199 * 520 } };
+  const spyAt = (ctx, q) => { ctx.api.q.SPY = q; ctx.api.fiveMinuteBars = async (sym) => (sym === 'SPY' ? [{ t: et('09:30'), open: q.o, high: q.h, low: q.l, close: q.c }] : []); };
   try {
+    // Below its 200-day average, mid-range (67% up): cash.
     const ctx = margin(setup());
     ctx.api.cash = 200;
     await at(ctx, '09:35');
-    assert.equal(ctx.state.today.spyAvg200, 520);
+    spyAt(ctx, { c: 500, o: 499, h: 501, l: 498 });
     await at(ctx, '15:56');
-    assert.equal(parkBuys(ctx.api).length, 0, 'SPY $500 is below its $520 average: no parking');
-    assert.ok(ctx.logs.some((m) => /Not parking cash tonight: the S&P 500 \(\$500\.00\) is below its 200-day average \(\$520\.00\)/.test(m)));
-    site.market.spy.avg200 = 480; // back in an uptrend the next day
+    assert.equal(parkBuys(ctx.api).length, 0, 'SPY $500 is below its ~$520 average and not weak: no parking');
+    assert.ok(ctx.logs.some((m) => /^Trend-and-dip says cash tonight: the S&P 500 is below its 200-day average \(SPY \$500\.00, 200-day average \$519\.90\) and not closing weak \(67% up its range\)\. Not parking\./.test(m)));
+    // Below it but closing near the day's low (10% up): parks for the bounce, even on a fearful day.
+    const dip = margin(setup());
+    dip.api.cash = 200;
+    await at(dip, '09:35');
+    dip.state.today.mood = 'fearful';
+    spyAt(dip, { c: 491, o: 505, h: 506, l: 490 });
+    dip.api.cash = 200;
+    await at(dip, '15:56');
+    assert.equal(parkBuys(dip.api).length, 1, 'weak close: parks');
+    assert.ok(dip.msgs.some((m) => /^Trend-and-dip says hold tonight: the S&P 500 is below its 200-day average .* but closing weak \(6% up its range\), which tends to bounce\. Parking spare cash overnight: 2 shares of SPYM/.test(m)));
+    // Back above its average: parks.
+    site.market.spy.sum199 = 199 * 480;
     const up = margin(setup());
     up.api.cash = 200;
     await at(up, '09:35');
+    spyAt(up, { c: 500, o: 499, h: 501, l: 498 });
     await at(up, '15:56');
     assert.equal(parkBuys(up.api).length, 1, 'above its average: parks');
+    assert.ok(up.msgs.some((m) => /^Trend-and-dip says hold tonight: the S&P 500 is above its 200-day average/.test(m)));
   } finally { delete site.market; }
+});
+
+test('SPYM bought by the hold-only strategy is sold after the open like a night\'s parking', async () => {
+  const ctx = margin(setup());
+  ctx.api.held.SPYM = 2;
+  ctx.api.cash = 30;
+  const state = { trend: { start: '2026-10-23', shares: 2, cost: 80, buyDay: '2026-10-23', trades: [], days: [{ day: '2026-10-26' }], pending: null } };
+  const { createRunner: make } = await import('../bot/runner.js');
+  const r = make({ api: ctx.api, accountHash: 'H', mode: 'live', state, save: () => {}, getSiteData: async () => site, log: (t) => ctx.logs.push(t), rules: { startCash: 100, budget: 100 }, now: () => et('09:31') });
+  assert.equal(state.trend.shares, 0);
+  assert.deepEqual(state.park.legs.map((l) => [l.symbol, l.shares, l.price]), [['SPYM', 2, 80]]);
+  ctx.clock.set('09:31');
+  await r.tick();
+  const sells = marketSells(ctx.api);
+  assert.equal(sells.length, 1);
+  assert.equal(sells[0].quantity, 2);
 });
 
 test('live, margin: spare cash buys whole shares of an S&P 500 fund after the close, sold after the next open, before trading', async () => {
@@ -694,7 +725,8 @@ test('half day: no new buys in the last hour, day trades sold 5 minutes before t
   await at(ctx, '12:59', { c: 20.2 });
   await at(ctx, '13:01', { c: 20.2 });
   assert.ok(ctx.state.today.done, 'the day ends at the 1pm close');
-  for (const v of ['S&P 500', 'Nasdaq-100']) assert.equal(ctx.logs.filter((l) => l.startsWith(`[practice] ${v} trend-and-dip: no up-to-date prices`)).length, 1, `${v}: no fund price: retried, then skipped once`);
+  assert.equal(ctx.logs.filter((l) => l.startsWith('[practice] Nasdaq-100 trend-and-dip: no up-to-date prices')).length, 1, 'no fund price: retried, then skipped once');
+  assert.ok(!ctx.logs.some((l) => l.startsWith('[practice] S&P 500')), 'the S&P 500 version is real now: no practice');
   assert.ok(ctx.logs.some((l) => /^Day done/.test(l)));
   // Without Schwab's answer, the known half days still count.
   assert.equal(ctx.runner.closeOf('2026-12-24'), 780);
@@ -715,33 +747,29 @@ test('trend-and-dip practice: works out the rule at 3:55pm, keeps a pretend acco
     await at(ctx, '09:35', null, date);
     await at(ctx, '15:55', null, date);
   };
-  // S&P above its 200-day average → buy with all the money (3 shares at $30 of $100).
+  // The S&P 500 version is real now (it decides the overnight parking): only the Nasdaq-100 one practises.
   // Nasdaq-100 below its average and mid-range → the pretend $1,000 stays in cash.
   await day('2026-10-27', { c: 500, o: 499, h: 501, l: 498 });
-  assert.equal(ctx.state.practice.shares, 3);
-  assert.ok(ctx.logs.some((l) => /^\[practice\] S&P 500 trend-and-dip would BUY 3 SPYM/.test(l)));
+  assert.equal(ctx.state.practice, undefined);
+  assert.ok(!ctx.logs.some((l) => /^\[practice\] S&P 500/.test(l)));
   assert.deepEqual([ctx.state.practiceNq.startCash, ctx.state.practiceNq.shares], [1000, 0]);
   assert.ok(ctx.logs.some((l) => /^\[practice\] Nasdaq-100 trend-and-dip would stay in cash: the Nasdaq-100 is below its 200-day average \(QQQ \$400\.00/.test(l)));
-  // Below it, but closing weak (near the day's low) → keep holding for a day.
   // The Nasdaq-100 closes back above its average → 3 QQQM ($840 of the pretend $1,000).
   await day('2026-10-28', { c: 470, o: 479, h: 480, l: 469 }, { c: 430, o: 425, h: 431, l: 424 });
-  assert.equal(ctx.state.practice.shares, 3);
   assert.equal(ctx.state.practiceNq.shares, 3);
   assert.ok(ctx.logs.some((l) => /^\[practice\] Nasdaq-100 trend-and-dip would BUY 3 QQQM/.test(l)));
-  assert.ok(ctx.logs.some((l) => /would keep holding 3 SPYM: .*closing weak/.test(l)));
-  // Below it and not weak → sell.
-  await day('2026-10-29', { c: 470, o: 476, h: 480, l: 465 }, { c: 432, o: 430, h: 433, l: 429 });
-  assert.equal(ctx.state.practice.shares, 0);
-  assert.equal(ctx.state.practice.trades.length, 1);
-  assert.ok(ctx.logs.some((l) => /would SELL 3 SPYM/.test(l)));
+  // Below its average and not weak → sell.
+  await day('2026-10-29', { c: 470, o: 476, h: 480, l: 465 }, { c: 400, o: 430, h: 433, l: 390 });
+  assert.equal(ctx.state.practiceNq.shares, 0);
+  assert.equal(ctx.state.practiceNq.trades.length, 1);
+  assert.ok(ctx.logs.some((l) => /would SELL 3 QQQM/.test(l)));
   assert.equal(ctx.api.sent.length, 0, 'paper only: no orders');
   await at(ctx, '15:56', null, '2026-10-29');
-  assert.equal(ctx.state.practice.days.length, 3, 'once a day');
-  assert.equal(ctx.state.practiceNq.days.length, 3);
+  assert.equal(ctx.state.practiceNq.days.length, 3, 'once a day');
   await at(ctx, '16:01', null, '2026-10-29');
-  assert.ok(ctx.logs.some((l) => /^Day done.*Trend-and-dip practice: S&P 500 \(since 2026-10-27\) pretend \$\d+\.\d\d .*in cash, 1 trade, \d won; Nasdaq-100 \(since 2026-10-27\) pretend \$\d+\.\d\d .*on \$1000\.00\), holding 3 QQQM/.test(l)));
+  assert.ok(ctx.logs.some((l) => /^Day done.*Trend-and-dip practice: Nasdaq-100 \(since 2026-10-27\) pretend \$\d+\.\d\d .*on \$1000\.00\), in cash, 1 trade, 0 won\. Paper only/.test(l)));
   assert.match(practiceText(null), /at 3:55pm/);
-  assert.match(practiceText({ practice: ctx.state.practice }), /Nasdaq-100: starts at today's 3:55pm check/);
+  assert.match(practiceText({}, ['Nasdaq-100']), /Nasdaq-100: starts at today's 3:55pm check/);
 });
 
 test('connection trouble: quiet for a one-off timeout, said once it lasts 2 minutes, then every 10', () => {

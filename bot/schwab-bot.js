@@ -10,8 +10,8 @@
 //                                     "Start AutoPilot" double-click file does)
 //   node bot/schwab-bot.js golive     switch from dry run to real orders
 //   node bot/schwab-bot.js dryrun     switch back to dry run
-//   node bot/schwab-bot.js trenddip   strategy: trend-and-dip, SPYM at 3:55pm (the default since Dec 30, 2026)
-//   node bot/schwab-bot.js daytrade   strategy: day trading the AI's picks (the old one)
+//   node bot/schwab-bot.js daytrade   strategy: day trading by day, trend-and-dip decides the overnight SPYM (the default)
+//   node bot/schwab-bot.js trenddip   strategy: trend-and-dip only, holds SPYM for days or weeks (no day trading)
 //   node bot/schwab-bot.js status     what the bot did today
 //   node bot/schwab-bot.js stop       stop for today (day trading: sells what it bought; trend-and-dip: keeps its SPYM)
 
@@ -42,11 +42,12 @@ async function ask(q) {
 async function config() {
   const c = await readJson(F.config);
   if (!c) { console.log('No bot/config.json yet. Run: node bot/schwab-bot.js setup'); process.exit(1); }
-  return { mode: 'dry-run', callbackUrl: 'https://127.0.0.1', siteUrl: 'https://lebron2004.github.io/investing', ...c, strategy: c.strategy === 'daytrade' ? 'daytrade' : 'trenddip' };
+  return { mode: 'dry-run', callbackUrl: 'https://127.0.0.1', siteUrl: 'https://lebron2004.github.io/investing', ...c, strategy: c.strategy === 'trenddip' ? 'trenddip' : 'daytrade' };
 }
-// Trend-and-dip trades real money from Dec 30, 2026 (the user's choice): every day-trading version lost
-// money when tested on years it was never tuned on. `daytrade` switches back.
-const TREND_TEXT = 'Strategy: trend-and-dip. Once a day at 3:55pm (12:55pm on a half day) it checks the S&P 500 against its 200-day average and buys or sells whole shares of SPYM, an S&P 500 fund, with the cash the account owns (never borrowed money). Shares are held overnight and for weeks. Day trading is off (node bot/schwab-bot.js daytrade turns it back on).';
+// The default since Dec 31, 2026 (the user's choice): day trading during the day, and at 3:55pm the
+// trend-and-dip rule decides with real money whether the spare cash goes into SPYM overnight (sold after
+// the next open). `trenddip` holds SPYM for days or weeks instead, with no day trading (Dec 30, 2026).
+const TREND_TEXT = 'Strategy: trend-and-dip only. Once a day at 3:55pm (12:55pm on a half day) it checks the S&P 500 against its 200-day average and buys or sells whole shares of SPYM, an S&P 500 fund, with the cash the account owns (never borrowed money). Shares are held overnight and for weeks. Day trading is off (node bot/schwab-bot.js daytrade turns it back on).';
 const client = (c) => new Schwab({ appKey: c.appKey, appSecret: c.appSecret, callbackUrl: c.callbackUrl, tokenFile: F.tokens });
 
 // One line on what the bot is doing (for the 30-minute updates).
@@ -75,7 +76,7 @@ async function rules() {
 }
 
 const sizingText = (r) => (r.autoSize
-  ? 'The bot decides: it uses all the cash available in the account, with about 2% at risk per trade, a stop-loss on every buy, no limit on trades a day (up to 3 at once), and a stop for the day after about a 4% loss.'
+  ? 'The bot decides: it uses all the cash available in the account, with about 2% at risk per trade, a stop-loss on every buy, no limit on trades a day (up to 3 at once), and a stop for the day after about a 4% loss. At 3:55pm the trend-and-dip rule decides whether the spare cash goes into SPYM overnight (sold after the next open).'
   : `Your rules: budget $${r.budget}, ${(r.riskPct * 100).toFixed(1)}% risk per trade, $${r.maxDailyLoss} daily loss limit, ${r.maxTrades} trades a day.`);
 
 async function accountHash(api, c) {
@@ -229,7 +230,7 @@ async function setStrategy(strategy) {
   const c = await config();
   await writeFile(F.config, JSON.stringify({ ...c, strategy }, null, 2), { mode: 0o600 });
   console.log(strategy === 'trenddip' ? `${TREND_TEXT}\nRestart the bot for it to take effect.`
-    : 'Strategy is now: day trading the AI\'s picks (stop-loss on every trade, everything sold by the close unless a winner is kept overnight). It doesn\'t touch SPYM the trend-and-dip strategy bought: sell that in the Schwab app if you want. Restart the bot for it to take effect.');
+    : 'Strategy is now: day trading the AI\'s picks during the day (stop-loss on every trade, everything sold by the close unless a winner is kept overnight), then at 3:55pm the trend-and-dip rule decides whether the spare cash goes into SPYM overnight (sold after the next open). SPYM the trend-only strategy bought is sold after the next open too. Restart the bot for it to take effect.');
 }
 
 async function setMode(mode) {
@@ -262,8 +263,8 @@ async function status() {
   if (st.park) console.log(`Parked overnight (${st.park.day}): ${st.park.legs.filter((l) => !l.done).map((l) => `${l.shares} ${l.symbol}`).join(', ') || 'being sold'}`);
   if (st.parkStats) console.log(`Overnight parking so far: ${st.parkStats.nights} night(s), ${st.parkStats.pl >= 0 ? '+' : '−'}$${Math.abs(st.parkStats.pl).toFixed(2)}`);
   if (st.parkOff) console.log(`Overnight parking is off: ${st.parkOff.why}`);
-  console.log(practiceText(st));
-  for (const [label, sym, p] of [['S&P 500', 'SPY', st.practice], ['Nasdaq-100', 'QQQ', st.practiceNq]]) for (const d of p?.days?.slice(-5) || []) console.log(`  ${label} ${d.day}: ${sym} $${d.price ?? d.spy} vs 200-day average $${d.avg} → ${d.hold ? 'hold' : 'cash'} · pretend account $${d.value.toFixed(2)}`);
+  console.log(practiceText(st, ['Nasdaq-100']));
+  for (const d of st.practiceNq?.days?.slice(-5) || []) console.log(`  Nasdaq-100 ${d.day}: QQQ $${d.price ?? d.spy} vs 200-day average $${d.avg} → ${d.hold ? 'hold' : 'cash'} · pretend account $${d.value.toFixed(2)}`);
   if (!s) return console.log('No trading day recorded yet.');
   console.log(`${s.day} (${c.mode}): ${s.trades} trade(s), realized ${s.realized >= 0 ? '+' : '−'}$${Math.abs(s.realized).toFixed(2)}${s.halted ? ` · ${s.halted}` : ''}`);
   for (const p of s.positions) console.log(`  holding ${p.shares} ${p.symbol} @ $${p.entry} · stop $${p.stop} · target $${p.target}`);
@@ -344,7 +345,7 @@ async function run(args = []) {
         await logger(trendText(r.ok ? await r.json() : null));
       } catch { /* offline: skip it today */ }
       if (trend) { await logger(`${live ? '' : '[dry run] '}${trendStatus(runner.state)}`); await logger(practiceText(runner.state, ['Nasdaq-100'])); }
-      else await logger(practiceText(runner.state)); // the bot's own trend-and-dip practice (paper only)
+      else await logger(practiceText(runner.state, ['Nasdaq-100'])); // the Nasdaq-100 trend-and-dip practice (paper only)
       const left = api.daysLeft();
       if (left > 0 && left < 1.5) { await logger(todayOnly ? `Heads-up: the weekly Schwab login runs out in ${(left * 24).toFixed(0)} hours. Nothing to do today: the next Start AutoPilot asks you to log in first (about a minute).` : `⚠ Schwab login expires in ${(left * 24).toFixed(0)} hours. Run: node bot/schwab-bot.js login`); if (!todayOnly) notify(`Log in to Schwab again soon (expires in ${(left * 24).toFixed(0)}h): node bot/schwab-bot.js login`); }
     }
