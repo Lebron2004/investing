@@ -75,6 +75,8 @@ export function createTrendRunner({ api, accountHash, mode = 'dry-run', state, s
     }
     if (d.stopped || d.done) return;
     const m = clock.minutes;
+    // Every 30 minutes before the check: where the S&P 500 is now, for the "still running" line.
+    if (m < closeMin - 5 && now() - (d.peekAt || 0) >= 30 * 60e3) { d.peekAt = now(); await peek(clock, d); }
     if (m >= closeMin - 5) {
       if (!d.decided && !t.pending) await decide(clock, d, m >= closeMin - 1);
       for (const p of NQ_PRACTICE) if (st[p.dayKey] !== clock.day) await practiceTrend(p, clock, d, m >= closeMin - 1);
@@ -143,6 +145,19 @@ export function createTrendRunner({ api, accountHash, mode = 'dry-run', state, s
       ? ` At the last close the S&P 500 was ${spy.prevClose > spy.avg200 ? 'above' : 'below'} its 200-day average (SPY $${spy.prevClose.toFixed(2)} vs $${spy.avg200.toFixed(2)}).` : '';
     const stale = forecastsCurrent(data.updated, now()) ? '' : ' (Heads-up: the website hasn\'t updated since before the last close, so the 200-day average it uses is a day old.)';
     say(`${pre}Good morning. Trend-and-dip: ${holdingText()}${cash != null ? `, $${cash.toFixed(2)} cash` : ''}.${vs} At ${fmtMin(closeOf(clock.day) - 5)} it checks again and buys or sells ${TREND.fund} if the rule says so. Leave this window open until then.${stale}`, { push: true });
+  }
+
+  // What the rule would say if the check were now (only for the status line; never trades).
+  async function peek(clock, d) {
+    try {
+      const idx = (await api.quotes([TREND.signal]))[TREND.signal];
+      if (!fresh(idx) || !(d.trend.sum199 > 0 || d.trend.avg200 > 0)) return;
+      let high = idx.h, low = idx.l;
+      const bars = (await api.fiveMinuteBars(TREND.signal, { start: now() - 864e5, end: now() })).filter((b) => { const x = nyDayMinute(b.t); return x.day === clock.day && x.m >= OPEN_MIN; });
+      if (bars.length) { high = Math.max(...bars.map((b) => b.high)); low = Math.min(...bars.map((b) => b.low)); }
+      const sig = trendDipNow({ price: idx.c, high, low }, d.trend);
+      d.peek = { price: idx.c, avg: r2(sig.average), place: Math.round(sig.place * 100) / 100, above: sig.above, hold: sig.hold };
+    } catch (err) { if (err instanceof LoginNeeded) throw err; /* only a status line: skip it */ }
   }
 
   // 5 minutes before the close: what does the rule say, and is a trade needed?
@@ -293,8 +308,16 @@ export function createTrendRunner({ api, accountHash, mode = 'dry-run', state, s
   function statusLine(hiccups) {
     const d = st.trendDay;
     const day = nyClock(new Date(now())).day;
-    const next = d?.day === day && d.decided ? `today's check is done (${d.did})` : `the trend check is at ${fmtMin(closeOf(day) - 5)}`;
-    return `Still running: trend-and-dip ${holdingText()}; ${next}${hiccups ? ` · ${hiccups} connection hiccup${hiccups === 1 ? '' : 's'} (retried)` : ''}.`;
+    const at = fmtMin(closeOf(day) - 5);
+    const next = d?.day === day && d.decided ? `today's check is done (${d.did})` : `the trend check is at ${at}`;
+    let right = '';
+    const p = d?.day === day && !d.decided ? d.peek : null;
+    if (p) {
+      const where = p.above ? 'above its 200-day average' : p.hold ? `below its 200-day average but near today's low (${Math.round(p.place * 100)}% up its range)` : `below its 200-day average (${Math.round(p.place * 100)}% up today's range)`;
+      const would = p.hold ? (t.shares ? `keeps holding ${TREND.fund}` : `buys ${TREND.fund}`) : (t.shares ? `sells its ${TREND.fund}` : 'stays in cash');
+      right = `. Right now the S&P 500 is $${p.price.toFixed(2)}, ${where} ($${p.avg.toFixed(2)}): if it's like that at ${at}, the bot ${would}`;
+    }
+    return `Still running: trend-and-dip ${holdingText()}${right}; ${next}${hiccups ? ` · ${hiccups} connection hiccup${hiccups === 1 ? '' : 's'} (retried)` : ''}.`;
   }
 
   // "Today only": the reason to stop, once today's session is over (or there isn't one).

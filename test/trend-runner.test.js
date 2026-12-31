@@ -260,3 +260,19 @@ test('website data a day old: said in the morning; never loaded: said at the clo
   assert.equal(api.sent.length, 0);
   assert.match(r.finished(), /No trend check today: the website's 200-day average never loaded/);
 });
+
+test('the 30-minute line says where the S&P 500 is now and what the bot would do at 3:55pm', async () => {
+  const c = setup();
+  c.day(DOWN_WEAK);
+  await c.at('09:31', '2026-12-31');
+  assert.match(c.runner.statusLine(0), /^Still running: trend-and-dip in cash\. Right now the S&P 500 is \$730\.50, below its 200-day average but near today's low \(7% up its range\) \(\$737\.\d\d\): if it's like that at 3:55pm, the bot buys SPYM; the trend check is at 3:55pm\.$/);
+  c.day(DOWN);
+  await c.at('09:45', '2026-12-31');
+  assert.match(c.runner.statusLine(0), /near today's low/, 'looked again only every 30 minutes');
+  await c.at('10:01', '2026-12-31');
+  assert.match(c.runner.statusLine(0), /below its 200-day average \(56% up today's range\) \(\$737\.\d\d\): if it's like that at 3:55pm, the bot stays in cash/);
+  c.day(UP);
+  await c.at('15:55', '2026-12-31');
+  assert.match(c.runner.statusLine(0), /^Still running: trend-and-dip in cash; today's check is done \(bought 2 SPYM\)\.$/, 'after the check: what it did');
+  assert.equal(c.api.sent.length, 1, 'looking never trades');
+});
